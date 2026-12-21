@@ -1,0 +1,6 @@
+{
+  "nsh": "=0.10.1",
+  "exports": {
+    "nsh-bevy": "src/index.tsx"
+  }
+}

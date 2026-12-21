@@ -1,0 +1,11 @@
+//! NSH native module for the Windows Bevy canvas.
+use nsh_core::prelude::*;
+use nsh_gpu::GpuRegistry;
+
+mod graph;
+mod renderer;
+
+#[native_module("nsh-bevy-native")]
+fn native(registry: &mut Registry) {
+    registry.gpu_renderer("bevy.scene", renderer::Scene::default);
+}

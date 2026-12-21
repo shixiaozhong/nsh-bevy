@@ -1,0 +1,30 @@
+param([ValidateSet("run", "check", "test")][string] $Action = "run")
+$ErrorActionPreference = "Stop"
+$settings = @{
+    CARGO_TARGET_DIR = Join-Path $PSScriptRoot "target"
+    CARGO_PROFILE_DEV_DEBUG = "0"
+    CARGO_PROFILE_TEST_DEBUG = "0"
+}
+$original = @{}
+Push-Location -LiteralPath (Join-Path $PSScriptRoot "examples/playground")
+try {
+    foreach ($key in $settings.Keys) {
+        $original[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
+        [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
+    }
+    switch ($Action) {
+        "run" { nsh run --target windows }
+        "check" { nsh check }
+        "test" {
+            cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
+            if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
+            nsh test App.test.tsx --target windows --headless
+        }
+    }
+    if ($LASTEXITCODE -ne 0) { throw "NSH $Action failed ($LASTEXITCODE)." }
+} finally {
+    foreach ($key in $original.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $original[$key], "Process")
+    }
+    Pop-Location
+}

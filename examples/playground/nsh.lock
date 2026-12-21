@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "nsh-bevy",
+      "version": "0.1.0",
+      "path": "../..",
+      "module": "nsh-bevy-native",
+      "exports": {
+        "nsh-bevy": "src/index.tsx"
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "nsh-bevy-playground",
+  "id": "com.example.nshbevy",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "nsh-bevy": {
+      "path": "../.."
+    }
+  }
+}

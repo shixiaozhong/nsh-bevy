@@ -1,0 +1,31 @@
+// Run inside this project's visible NSH development session with nsh test --attach.
+const waitForCount = async (n) => {
+  await app.waitUntil(() => app.texts().some((s) => s.endsWith(n + " 个实体")), { timeout: 15000 });
+  console.log(app.texts());
+};
+await app.press("重置场景");
+if (app.count("暂停旋转")) await app.press("暂停旋转");
+await app.waitFor("开始旋转");
+await waitForCount(27);
+await app.wait(350);
+await app.screenshot(".nsh/cube.png");
+await app.press("日落");
+await app.wait(350);
+await app.screenshot(".nsh/sunset.png");
+await app.press("星轨");
+await waitForCount(25);
+await app.wait(350);
+await app.screenshot(".nsh/orbit.png");
+await app.press("快速");
+await app.press("开始旋转");
+await app.wait(550);
+await app.press("暂停旋转");
+await app.screenshot(".nsh/orbit-moving.png");
+await app.press("峰阵");
+await waitForCount(49);
+await app.press("青竹");
+await app.press("慢速");
+await app.wait(400);
+await app.screenshot(".nsh/peaks.png");
+await app.press("重置场景");
+await waitForCount(27);
