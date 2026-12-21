@@ -1,7 +1,9 @@
 //! A snapshot is validated in full before touching any live entities.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::animation::Playback;
 use crate::camera::Framing;
+use crate::environment::{self, Decoration, Environment};
 use crate::model::{Model, Source};
 use crate::nodes::{self, Override};
 use crate::{material::Paint, picking::Target};
@@ -109,6 +111,13 @@ enum Node {
     Light {
         position: [f32; 3],
         illuminance: f32,
+        #[serde(default)]
+        shadows: bool,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    Decor {
+        spec: Decoration,
     },
     Group {
         id: u32,
@@ -120,17 +129,29 @@ enum Node {
         source: Source,
         #[serde(default)]
         nodes: Vec<Override>,
+        animation: Option<Playback>,
     },
     Solid(Solid),
 }
 
+#[derive(Debug)]
+struct ModelSpec {
+    id: u32,
+    local: Local,
+    source: Source,
+    nodes: Vec<Override>,
+    animation: Option<Playback>,
+}
 #[derive(Debug)]
 pub struct SceneData {
     eye: Vec3,
     sun: Vec3,
     illuminance: f32,
     groups: Vec<(u32, Local)>,
-    models: Vec<(u32, Local, Source, Vec<Override>)>,
+    models: Vec<ModelSpec>,
+    shadows: bool,
+    color: Color,
+    decor: Vec<Decoration>,
     solids: Vec<Solid>,
 }
 
@@ -142,6 +163,7 @@ impl SceneData {
         }
         let mut eye = None;
         let mut light = None;
+        let mut decor = Vec::new();
         let mut ids = BTreeSet::new();
         let mut solids = Vec::new();
         let mut groups = Vec::new();
@@ -189,24 +211,47 @@ impl SceneData {
                 Node::Light {
                     position,
                     illuminance,
+                    shadows,
+                    color,
                 } => {
                     if !(0.0..=100_000.0).contains(&illuminance) {
                         return Err("灯光照度超出范围".into());
                     }
-                    if light.replace((direction(position)?, illuminance)).is_some() {
+                    let color = match color {
+                        Some(hex) => {
+                            let c = crate::material::rgb(&hex)?;
+                            Color::linear_rgb(c.red, c.green, c.blue)
+                        }
+                        None => Color::WHITE,
+                    };
+                    if light
+                        .replace((direction(position)?, illuminance, shadows, color))
+                        .is_some()
+                    {
                         return Err("仅支持一盏平行光".into());
                     }
                 }
+                Node::Decor { spec } => decor.push(spec),
                 Node::Group { id, local } => groups.push((id, local)),
                 Node::Model {
                     id,
                     local,
                     source,
                     nodes,
+                    animation,
                 } => {
                     source.validate()?;
                     nodes::validate(&nodes)?;
-                    models.push((id, local, source, nodes));
+                    if let Some(a) = &animation {
+                        a.validate()?;
+                    }
+                    models.push(ModelSpec {
+                        id,
+                        local,
+                        source,
+                        nodes,
+                        animation,
+                    });
                 }
                 Node::Solid(solid) => {
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
@@ -220,10 +265,15 @@ impl SceneData {
         if ids.len() > 1024 {
             return Err("最多支持 1024 个空间节点".into());
         }
-        let (sun, illuminance) = light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100.));
+        environment::validate(&decor)?;
+        let (sun, illuminance, shadows, color) =
+            light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100., false, Color::WHITE));
         Ok(Self {
             eye: eye.unwrap_or(Vec3::new(4.7, 3.7, 7.)),
             sun,
+            shadows,
+            color,
+            decor,
             illuminance,
             solids,
             groups,
@@ -253,6 +303,7 @@ pub struct Graph {
     groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
     light: Entity,
+    environment: Environment,
     root: Entity,
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
@@ -260,6 +311,10 @@ pub struct Graph {
 }
 
 impl Graph {
+    pub fn playing(&self, world: &World) -> bool {
+        self.models.values().any(|m| m.player.running(world))
+    }
+
     pub fn count(&self) -> usize {
         self.objects.len() + self.models.len()
     }
@@ -293,6 +348,7 @@ impl Graph {
             cube,
             ball,
             objects: BTreeMap::new(),
+            environment: Environment::default(),
         }
     }
 
@@ -352,10 +408,13 @@ impl Graph {
 
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
         self.eye = scene.eye;
+        self.environment.apply(world, scene.decor);
         world.entity_mut(self.light).insert((
             Transform::from_translation(scene.sun).looking_at(Vec3::ZERO, Vec3::Y),
             DirectionalLight {
                 illuminance: scene.illuminance,
+                color: scene.color,
+                shadow_maps_enabled: scene.shadows,
                 ..default()
             },
         ));
@@ -372,7 +431,14 @@ impl Graph {
             self.groups.insert(id, entity);
         }
         let mut old_models = std::mem::take(&mut self.models);
-        for (id, local, source, overrides) in scene.models {
+        for ModelSpec {
+            id,
+            local,
+            source,
+            nodes,
+            animation,
+        } in scene.models
+        {
             let transform = local.transform(Vec3::ONE);
             let parent = local.parent(self);
             let mut model = match old_models.remove(&id) {
@@ -389,7 +455,7 @@ impl Graph {
                     Model::spawn(world, source, parent, transform)
                 }
             };
-            model.configure(overrides);
+            model.configure(nodes, animation);
             world.entity_mut(model.entity).insert(Target(id));
             self.models.insert(id, model);
         }

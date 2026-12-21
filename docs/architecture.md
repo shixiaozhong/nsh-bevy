@@ -19,13 +19,29 @@
 
 Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ 欧拉弧度，scale 可传数值或 XYZ 三元组，每轴绝对值范围 0.001 到 1000。每个局部变换先缩放、再旋转、最后平移，沿 Bevy ChildOf 关系逐层合成。模型和组挂载时分配稳定 ID，父组必须先于子节点注册。相机和方向光独立于场景旋转根节点。
 
-颜色使用 `#RRGGBB`。材质按 UNORM 预览调色，不保证精确的 sRGB 还原。最多一台相机、一盏光和 1024 个空间节点（含组和模型实例）。方向向量长度须在 0.1 到 1000 之间，几何尺寸（含球直径）须在 0.001 到 1000 之间。
+颜色使用 `#RRGGBB`。材质按 UNORM 预览调色，不保证精确的 sRGB 还原。最多一台相机、一盏平行光和 1024 个空间节点（含组和模型实例）。方向向量长度须在 0.1 到 1000 之间，几何尺寸（含球直径）须在 0.001 到 1000 之间。
 
 `onRendered({ width, height, backend, count })` 表示 Bevy 已处理新场景或尺寸，不能用作 GPU 完成栅栏。无效数据由 `onFault(message)` 返回，保留上次有效场景。修复数据后可以继续渲染。设备初始化或渲染器失败则需要重新挂载画布。
 
+## 第五阶段 · 动画、灯光和辅助几何
+
+`ModelInfo.animations` 按文件顺序列出片段名。未命名片段使用 Animation 加索引，重名时可直接用零基索引。将 `animation={{ clip, playing, loop, speed, restart }}` 传给 GLTFModel。只有 clip 必填。playing、loop 默认 true，speed 默认 1，允许 0.01 到 16。改变非负整数 restart 从头播放。暂停保留当前时间，删除 animation 恢复基础姿态。每个实例绑定自己的 Bevy AnimationPlayer，播放时请求连续帧，暂停或单次结束后可停帧。动画轨道控制的变换通道不宜同时由 ModelNode 改写。当前验证样本覆盖刚体位移，未验证蒙皮或形变动画的拾取。
+
+| 组件 | 参数与单位 |
+| --- | --- |
+| AmbientLight | 全局环境光，仅一份。brightness 默认 80，范围 0 至 100000。 |
+| DirectionalLight | position 指向原点，illuminance 为 lux。支持 color、shadows。 |
+| PointLight | position 采用世界坐标。intensity 默认 15000 流明，range 默认 20。 |
+| SpotLight | 同 PointLight，另有 target 默认原点，angle 为外半角弧度，默认 0.6，范围 0.01 至 1.56。 |
+| Ground | 水平接影面，size 默认 10，y 默认 0。 |
+| Grid | 水平网格，size 默认 10，divisions 默认 20，范围 1 到 256。y 默认 0.005，避免与地面重叠。 |
+| Axes | position 默认原点，size 默认 1，红绿蓝对应 XYZ 正向。 |
+
+颜色使用 #RRGGBB。各光源默认白色，阴影默认关闭。点光源和聚光灯合计最多 16 盏，阴影贴图预算为 12 个面，点光源占 6 面，聚光灯占 1 面。灯光与辅助组件使用世界坐标，不参与拾取、取景和对象数统计。网格和坐标轴各使用一份线段网格。
+
 ## 第四阶段 · 模型实例与相机
 
-- `GLTFModel.onLoad(info)` 在实例就绪后触发。ModelInfo 含业务 id、src、请求的 scene 以及 nodes 数组。每个 ModelNodeInfo 给出 name、parent（顶层为 null）、meshCount（直接挂载的网格图元数）和原始局部 position、rotation、scale。场景包装实体和内部图元不作为节点列出。此时可发相机命令，画面完成调度的通知仍用 onRendered。
+- `GLTFModel.onLoad(info)` 在实例就绪后触发。ModelInfo 含业务 id、src、请求的 scene 以及 nodes、animations 数组。每个 ModelNodeInfo 给出 name、parent（顶层为 null）、meshCount（直接挂载的网格图元数）和原始局部 position、rotation、scale。场景包装实体和内部图元不作为节点列出。此时可发相机命令，画面完成调度的通知仍用 onRendered。
 - 同一实例改变外部变换或节点控制项不重复触发 onLoad。换文件、切换场景或重新挂载会重新加载。文件读取、依赖或场景索引错误触发 `onError(message)`，并通过画布 onFault 汇总。路径格式、重复控制项和无效材质属于场景校验错误，查 onFault。
 - `ModelNode` 的 name 必须匹配文件节点，大小写敏感。相同名称匹配全部同名节点，同一实例只声明一份同名控制项。建议导出时让节点名称唯一。不存在的名称由 onFault 报告。选择事件仍由 GLTFModel 接收，使用 event.nodeName 定位。
 - 各变换属性独立覆盖原局部值，旋转为 XYZ 弧度。隐藏父级后整棵子树不可见且不可拾取。材质与琥珀色高亮沿层级继承，子级可用 highlighted={false} 关闭继承的高亮。材质使用 material 属性或 StandardMaterial 子组件。移除覆盖后恢复导入值和原始材质句柄，不会修改另一个实例共享的材质。

@@ -20,6 +20,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
             nsh test App.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Playground tests failed." }
+            nsh test Lighting.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Lighting tests failed." }
             nsh test Render.test.tsx --target windows --headless
         }
     }

@@ -2,6 +2,7 @@ import { batch, mount, reduceMotion, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
+import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
 
@@ -9,16 +10,18 @@ const models = ["魔方", "星轨", "峰阵", "飞船", "设备"];
 const rates = [0.28, 0.62, 1.35];
 
 function App() {
-  const viewing = signal(false);
+  const page = signal("scene");
+  const home = () => page.set("scene");
   return (
     <View class="flex-1">
-      <If when={!viewing()}><Playground open={() => viewing.set(true)} /></If>
-      <If when={viewing()}><Viewer close={() => viewing.set(false)} /></If>
+      <If when={page() === "scene"}><Playground open={(name) => page.set(name)} /></If>
+      <If when={page() === "viewer"}><Viewer close={home} /></If>
+      <If when={page() === "lighting"}><Lighting close={home} /></If>
     </View>
   );
 }
 
-function Playground(props: { open: () => void }) {
+function Playground(props: { open: (name: string) => void }) {
   const selected = signal("");
   const finish = signal(0);
   const model = signal(0);
@@ -93,7 +96,7 @@ function Playground(props: { open: () => void }) {
       <View class="w-80 border-l border-border bg-card p-5 gap-4">
         <View class="flex-row items-center gap-3">
           <Text class="flex-1 text-xl font-semibold text-card-foreground">场景控制</Text>
-          <View class="w-36"><Action label="三维设备查看器" onPress={props.open} /></View>
+          <View class="w-36"><Action label="三维设备查看器" onPress={() => props.open("viewer")} /></View>
         </View>
         <Choices title="模型" options={models} value={model()} change={(i) => batch(() => {
           selected.set("");
@@ -110,7 +113,9 @@ function Playground(props: { open: () => void }) {
           <Choices title="转速" options={["慢速", "标准", "快速"]} value={rate()} change={(i) => rate.set(i)} />
         </If>
         <View class="flex-1" />
-        <Text class="text-sm text-muted-foreground">左键环绕 · 右键平移 · 滚轮缩放</Text>
+        <View class="flex-row gap-2">
+          <View class="flex-1"><Action label="灯光与动画" onPress={() => props.open("lighting")} /></View>
+        </View>
         <View class="gap-2">
           <Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} />
           <Action label="重置场景" onPress={defaults} />

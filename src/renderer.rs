@@ -36,6 +36,7 @@ pub struct Scene {
     report: bool,
     settle_frames: u8,
     speed: f32,
+    playing: bool,
     angle: f32,
     last: Option<Duration>,
     size: UVec2,
@@ -220,7 +221,7 @@ impl GpuRenderer for Scene {
     fn animating(&self) -> bool {
         self.failure.is_none()
             && self.invalid.is_none()
-            && (self.loading || self.speed != 0. || self.settle_frames > 0)
+            && (self.loading || self.playing || self.speed != 0. || self.settle_frames > 0)
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
@@ -293,6 +294,7 @@ impl GpuRenderer for Scene {
         }
         graph.rotate(world, self.angle);
         apps.update();
+        self.playing = graph.playing(apps.main.world());
         if !self.loading
             && let Some(command) = self.focus.take()
         {

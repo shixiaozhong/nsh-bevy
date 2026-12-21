@@ -1,4 +1,5 @@
 //! Each instance owns its hierarchy; Bevy shares the underlying file assets.
+use crate::animation::{Playback, Player};
 use crate::nodes::{Override, Parts};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState},
@@ -39,6 +40,8 @@ pub struct Model {
     overrides: Vec<Override>,
     dirty: bool,
     failed: Option<String>,
+    animation: Option<Playback>,
+    pub player: Player,
 }
 
 impl Model {
@@ -62,10 +65,13 @@ impl Model {
             overrides: vec![],
             dirty: false,
             failed: None,
+            animation: None,
+            player: Player::default(),
         }
     }
 
-    pub fn configure(&mut self, items: Vec<Override>) {
+    pub fn configure(&mut self, items: Vec<Override>, animation: Option<Playback>) {
+        self.animation = animation;
         if self.overrides != items {
             self.overrides = items;
             self.dirty = true;
@@ -93,12 +99,14 @@ impl Model {
                 }
                 Ok(true) => {
                     let parts = Parts::read(world, self.entity);
+                    event["animations"] = json!(self.player.load(world, self.entity, &self.asset));
                     event["nodes"] = json!(parts.describe());
                     events.push(event);
                     self.parts = Some(parts);
                 }
             }
         }
+        self.dirty |= self.player.sync(world, self.animation.as_ref())?;
         if self.dirty {
             self.parts
                 .as_mut()

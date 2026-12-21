@@ -143,7 +143,24 @@ for index, groups in parts.items():
             POSITION=attribute(vertices), NORMAL=attribute(normals))))
     nodes[index]["mesh"] = len(meshes)
     meshes.append(dict(primitives=primitives))
-doc = dict(asset={"version":"2.0"}, scene=0, scenes=[dict(nodes=[0])], nodes=nodes,
+# Animate local translations in the glTF itself, independent of the viewer.
+times = [0., 1.2, 2.2, 3.4, 4.]
+views.append(dict(buffer=0, byteOffset=len(data), byteLength=4*len(times)))
+data.extend(struct.pack("<5f", *times))
+clock = len(accessors)
+accessors.append(dict(bufferView=len(views)-1, componentType=5126, count=len(times),
+                      type="SCALAR", min=[times[0]], max=[times[-1]]))
+channels, samplers = [], []
+for name, offset in [("Motor", (.72,.67,0)), ("Pump", (-.58,.36,0)),
+                     ("Terminal", (0,.62,0)), ("Outlet", (0,.58,0)), ("Fan", (.48,0,0))]:
+    index = next(i for i, n in enumerate(nodes) if n["name"] == name)
+    rest = (0.,0.,0.)
+    track = attribute([rest, offset, offset, rest, rest])
+    del views[-1]["target"]
+    channels.append(dict(sampler=len(samplers), target=dict(node=index, path="translation")))
+    samplers.append(dict(input=clock, output=track, interpolation="LINEAR"))
+clip = dict(name="Disassemble", channels=channels, samplers=samplers)
+doc = dict(animations=[clip], asset={"version":"2.0"}, scene=0, scenes=[dict(nodes=[0])], nodes=nodes,
            meshes=meshes, materials=materials, buffers=[dict(byteLength=len(data))],
            bufferViews=views, accessors=accessors)
 header = json.dumps(doc, separators=(",", ":")).encode()

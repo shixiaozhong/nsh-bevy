@@ -31,6 +31,32 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## 第五阶段 · 灯光与动画
+
+从示例的“灯光与动画”进入泵组拆装实验。切换主光源、阴影和参考线，播放、暂停或回到首帧。动画数据位于示例的 `assets/pump.glb` 内，与画布旋转速度独立。
+
+```tsx
+import { AmbientLight, Axes, Canvas3D, DirectionalLight, GLTFModel, Grid, Ground,
+  OrbitControls, PointLight, SpotLight } from "nsh-bevy";
+
+export function Studio() {
+  return (
+    <Canvas3D onFault={console.error}>
+      <OrbitControls />
+      <AmbientLight brightness={180} />
+      <DirectionalLight position={[-4, 6, 3]} shadows />
+      <PointLight position={[-2, 3, 1]} intensity={18000} color="#FFB15A" />
+      <SpotLight position={[2, 5, 2]} target={[0, 0, 0]} angle={0.6} />
+      <Ground y={-1.29} />
+      <Grid y={-1.28} />
+      <Axes position={[-3, -1.26, 1.6]} />
+      <GLTFModel src="pump.glb" onLoad={m => console.log(m.animations)}
+        animation={{ clip: "Disassemble", playing: true, loop: true, speed: 1 }} />
+    </Canvas3D>
+  );
+}
+```
+
 ## 第四阶段 · 三维设备查看器
 
 运行 `.\dev.ps1 run`，点击场景控制旁的“三维设备查看器”。左侧结构来自本地 `assets/pump.glb` 的加载事件。在树中选择“驱动电机”或直接点击网格，右侧可聚焦、抬起、隐藏零件，或模拟红色告警。试试选中“出口法兰”后聚焦。点击“全部还原”恢复模型与相机。
@@ -120,7 +146,7 @@ export function Flight() {
 - `Group` 可嵌套。`Group`、`Box`、`Sphere`、`GLTFModel` 共用 `TransformProps`。XYZ 欧拉角使用弧度，缩放可传统一数值或三元组。几何体先应用 size 或直径，再应用局部缩放。
 - 添加一份 `OrbitControls` 后，左键拖动环绕，右键或 Shift + 左键平移，滚轮缩放。`enabled={false}` 暂停输入。改变 `Canvas3D.reset` 可同时重置相机和场景旋转。
 - `GLTFModel` 使用相对路径，支持 `.glb` 和 `.gltf`。外部 .bin 和贴图需保留相对目录。省略 `scene` 时使用文件默认场景，没有默认场景时使用首个场景。显式索引从 0 开始。相机、灯光由画布控制。模型加载失败会触发 `onFault`。
-- 文件由 Bevy 从磁盘异步读取。发布应用时须自行分发资源目录并确认工作目录。本版本未提供远程下载、动画播放控制或 NSH 资源包内文件读取。
+- 文件由 Bevy 从磁盘异步读取。发布应用时须自行分发资源目录并确认工作目录。本版本未提供远程下载或 NSH 资源包内文件读取。
 
 ## 示例和测试
 

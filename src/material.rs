@@ -12,7 +12,7 @@ pub struct Paint {
     pub emissive: Option<String>,
 }
 
-fn rgb(hex: &str) -> Result<Srgba, String> {
+pub(crate) fn rgb(hex: &str) -> Result<Srgba, String> {
     if hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
         return Srgba::hex(hex).map_err(|_| "颜色格式应为 #RRGGBB".into());
     }

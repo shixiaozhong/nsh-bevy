@@ -32,9 +32,10 @@ function local(props: TransformProps, parent?: number): Local {
 
 type Node =
   | { type: "camera"; position: Vec3 }
-  | { type: "light"; position: Vec3; illuminance: number }
+  | { type: "light"; position: Vec3; illuminance: number; shadows: boolean; color?: string }
+  | { type: "decor"; spec: Record<string, unknown> }
   | { type: "group"; id: number; local: Local }
-  | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[] }
+  | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[]; animation?: AnimationProps }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
 type Reader = () => Node;
@@ -231,7 +232,7 @@ function createPointer(canvas: Canvas3DProps) {
       const props = nodes.get(e.id)?.props as GLTFModelProps | undefined;
       if (!props || props.src !== e.src || (props.scene ?? null) !== e.scene) continue;
       if (e.error) props.onError?.(e.error);
-      else if (e.nodes) props.onLoad?.({ id: label(e.id), src: e.src, scene: e.scene ?? undefined, nodes: e.nodes });
+      else if (e.nodes) props.onLoad?.({ id: label(e.id), src: e.src, scene: e.scene ?? undefined, nodes: e.nodes, animations: e.animations ?? [] });
     }
   }
   function find(name: string) {
@@ -370,6 +371,7 @@ export interface ModelInfo {
   src: string;
   scene?: number;
   nodes: ModelNodeInfo[];
+  animations: string[];
 }
 
 interface ModelEvent {
@@ -377,6 +379,7 @@ interface ModelEvent {
   src: string;
   scene: number | null;
   nodes?: ModelNodeInfo[];
+  animations?: string[];
   error?: string;
 }
 
@@ -406,7 +409,18 @@ export function ModelNode(props: ModelNodeProps) {
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }
 
+export interface AnimationProps {
+  /** Clip name or zero-based index from ModelInfo.animations. */
+  clip: string | number;
+  playing?: boolean;
+  loop?: boolean;
+  speed?: number;
+  /** Increment to start over, even after a one-shot ends. */
+  restart?: number;
+}
+
 export interface GLTFModelProps extends ObjectProps {
+  animation?: AnimationProps;
   /** A .gltf or .glb path relative to the host's assets folder. */
   src: string;
   /** Zero-based scene index. Defaults to the file's default scene or its first scene. */
@@ -425,6 +439,10 @@ export function GLTFModel(props: GLTFModelProps) {
   registerNode((id, parent) => ({
     type: "model", id, local: local(props, parent), source: { src: props.src, scene: props.scene },
     nodes: parts().map((read) => read()),
+    animation: props.animation ? {
+      clip: props.animation.clip, playing: props.animation.playing ?? true, loop: props.animation.loop ?? true,
+      speed: props.animation.speed ?? 1, restart: props.animation.restart ?? 0,
+    } : undefined,
   }), props);
   return <Parts.Provider value={add}>{props.children}</Parts.Provider>;
 }
@@ -434,11 +452,55 @@ export function Camera3D(props: { position: Vec3 }) {
   return null;
 }
 
-export function DirectionalLight(props: { position: Vec3; illuminance?: number }) {
+export function DirectionalLight(props: { position: Vec3; illuminance?: number; color?: string; shadows?: boolean }) {
   registerNode(() => ({
     type: "light", position: props.position, illuminance: props.illuminance ?? 3100,
+    color: props.color, shadows: props.shadows ?? false,
   }));
   return null;
+}
+
+function decoration(read: () => Record<string, unknown>) {
+  registerNode(() => ({ type: "decor", spec: read() }));
+  return null;
+}
+
+export function AmbientLight(props: { color?: string; brightness?: number }) {
+  return decoration(() => ({ kind: "ambient", color: props.color ?? "#FFFFFF", brightness: props.brightness ?? 80 }));
+}
+
+export interface PointLightProps {
+  position: Vec3;
+  color?: string;
+  intensity?: number;
+  range?: number;
+  shadows?: boolean;
+}
+
+function light(props: PointLightProps) {
+  return { position: props.position, color: props.color ?? "#FFFFFF",
+    intensity: props.intensity ?? 15000, range: props.range ?? 20, shadows: props.shadows ?? false };
+}
+
+export function PointLight(props: PointLightProps) {
+  return decoration(() => ({ kind: "point", ...light(props) }));
+}
+
+export function SpotLight(props: PointLightProps & { target?: Vec3; angle?: number }) {
+  return decoration(() => ({ kind: "spot", ...light(props), target: props.target ?? [0, 0, 0], angle: props.angle ?? 0.6 }));
+}
+
+export function Ground(props: { size?: number; y?: number; color?: string }) {
+  return decoration(() => ({ kind: "ground", size: props.size ?? 10, y: props.y ?? 0, color: props.color ?? "#465263" }));
+}
+
+export function Grid(props: { size?: number; divisions?: number; y?: number; color?: string }) {
+  return decoration(() => ({ kind: "grid", size: props.size ?? 10, divisions: props.divisions ?? 20,
+    y: props.y ?? 0.005, color: props.color ?? "#475468" }));
+}
+
+export function Axes(props: { size?: number; position?: Vec3 }) {
+  return decoration(() => ({ kind: "axes", size: props.size ?? 1, position: props.position ?? [0, 0, 0] }));
 }
 
 export interface StandardMaterialProps {
