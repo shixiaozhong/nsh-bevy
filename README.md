@@ -31,9 +31,36 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## v0.2.0 · 层级、相机和本地模型
+
+将一个受信任的 glTF 2.0 模型放到**应用工作目录**的 `assets/` 下。在应用根目录运行 `nsh run --target windows`。可直接使用示例目录内的 `assets/aster.glb`。若从 0.1.0 升级，再执行一次 `nsh add --path C:/nsh-bevy` 更新锁文件和宿主，保留原有 TypeScript 导入。
+
+```tsx
+import { Canvas3D, Camera3D, GLTFModel, Group, OrbitControls, Sphere } from "nsh-bevy";
+
+export function Flight() {
+  return (
+    <Canvas3D onFault={(message) => console.error(message)}>
+      <Camera3D position={[4, 3, 7]} />
+      <OrbitControls target={[0, 0, 0]} minDistance={3} maxDistance={20} />
+      <Group position={[0, 0.2, 0]} rotation={[0, 0.4, -0.2]} scale={1.15}>
+        <GLTFModel src="aster.glb" />
+        <Sphere position={[0, -1.65, 0]} radius={0.13}
+          scale={[1, 1.6, 1]} color="#44CAFF" />
+      </Group>
+    </Canvas3D>
+  );
+}
+```
+
+- `Group` 可嵌套。`Group`、`Box`、`Sphere`、`GLTFModel` 共用 `TransformProps`。XYZ 欧拉角使用弧度，缩放可传统一数值或三元组。几何体先应用 size 或直径，再应用局部缩放。
+- 添加一份 `OrbitControls` 后，左键拖动环绕，右键或 Shift + 左键平移，滚轮缩放。`enabled={false}` 暂停输入。改变 `Canvas3D.reset` 可同时重置相机和场景旋转。
+- `GLTFModel` 使用相对路径，支持 `.glb` 和 `.gltf`。外部 .bin 和贴图需保留相对目录。省略 `scene` 时使用文件默认场景，没有默认场景时使用首个场景。显式索引从 0 开始。相机、灯光由画布控制。模型加载失败会触发 `onFault`。
+- 文件由 Bevy 从磁盘异步读取。发布应用时须自行分发资源目录并确认工作目录。本版本未提供远程下载、动画播放控制或 NSH 资源包内文件读取。
+
 ## 示例和测试
 
-`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵、配色和旋转控制。在仓库根目录使用 PowerShell 7 运行以下命令。
+`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵、飞船、姿态、配色和旋转控制。在仓库根目录使用 PowerShell 7 运行以下命令。
 
 ```powershell
 .\dev.ps1 check
@@ -43,7 +70,7 @@ export function Scene() {
 
 脚本只在运行期间设置项目内的 Cargo 构建缓存和调试符号选项。也可以进入 `examples/playground` 使用 NSH CLI。Rust 单元测试可在根目录运行 `cargo test --locked`。
 
-用可见窗口验证 DX12 时，保留运行中的示例，另开终端执行以下命令。将端口替换为启动日志中的实际端口。脚本切换模型、配色和旋转状态，检查 27、25、49 个几何体的回调，把截图保存在示例的 `.nsh` 中。
+用可见窗口验证 DX12 时，保留运行中的示例，另开终端执行以下命令。将端口替换为启动日志中的实际端口。脚本切换模型、配色和旋转状态，检查 27、25、49、3 个对象的回调，把截图保存在示例的 `.nsh` 中。
 
 ```powershell
 Set-Location C:\nsh-bevy\examples\playground
@@ -54,7 +81,7 @@ Get-Content -Raw -Encoding utf8 scripts/verify-window.js | nsh test --attach=879
 
 - `Cargo.toml` 定义包名、版本、原生依赖。`nsh.json` 把公共入口 `nsh-bevy` 映射到 `src/index.tsx`。
 - `src/index.tsx` 导出组件和 TypeScript 类型，内部导入 `nsh-bevy-native`。`src/lib.rs` 注册 `bevy.scene`。
-- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。
+- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。
 - [组件参数和设备限制](docs/architecture.md) · [示例交互设计](examples/playground/DESIGN.md)
 
 当前支持范围为 Windows DX12 单画布和本地路径依赖。未发布到远程仓库。暂未验证多画布、设备丢失恢复、Web 或移动端。

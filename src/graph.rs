@@ -1,12 +1,82 @@
 //! A snapshot is validated in full before touching any live entities.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::model::{Model, Source};
 use bevy::{
     camera::{ManualTextureViewHandle, RenderTarget},
     core_pipeline::tonemapping::Tonemapping,
     prelude::*,
 };
 use serde::Deserialize;
+
+fn unit() -> [f32; 3] {
+    [1.; 3]
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Local {
+    parent: Option<u32>,
+    #[serde(default)]
+    position: [f32; 3],
+    #[serde(default)]
+    rotation: [f32; 3],
+    #[serde(default = "unit")]
+    scale: [f32; 3],
+}
+
+impl Local {
+    fn transform(&self, size: Vec3) -> Transform {
+        let [x, y, z] = self.rotation;
+        Transform {
+            translation: self.position.into(),
+            rotation: Quat::from_euler(EulerRot::XYZ, x, y, z),
+            scale: Vec3::from(self.scale) * size,
+        }
+    }
+    fn parent(&self, graph: &Graph) -> Entity {
+        self.parent.map_or(graph.root, |id| graph.groups[&id])
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Orbit {
+    target: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    pan: [f32; 2],
+    min_distance: f32,
+    max_distance: f32,
+}
+
+impl Orbit {
+    pub fn pose(&self, eye: Vec3) -> Result<Transform, String> {
+        let target = Vec3::from(self.target);
+        let delta = eye - target;
+        if !(0.01..=10000.).contains(&self.min_distance)
+            || !(self.min_distance..=10000.).contains(&self.max_distance)
+            || !target.is_finite()
+            || delta.length() < 0.001
+            || ![self.yaw, self.pitch, self.zoom, self.pan[0], self.pan[1]]
+                .iter()
+                .all(|x| x.is_finite())
+        {
+            return Err("OrbitControls 目标或距离范围无效".into());
+        }
+        let radius = (delta.length() * self.zoom.exp()).clamp(self.min_distance, self.max_distance);
+        let yaw = delta.x.atan2(delta.z) + self.yaw;
+        let pitch = (delta.y.atan2(delta.x.hypot(delta.z)) + self.pitch).clamp(-1.56, 1.56);
+        let orientation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch);
+        let pan = Vec3::new(self.pan[0], self.pan[1], 0.) * delta.length();
+        let center = target + orientation * pan;
+        Ok(
+            Transform::from_translation(center + orientation * Vec3::Z * radius)
+                .with_rotation(orientation),
+        )
+    }
+}
 
 pub const TARGET: ManualTextureViewHandle = ManualTextureViewHandle(1);
 
@@ -22,7 +92,7 @@ pub enum Shape {
 pub struct Solid {
     id: u32,
     shape: Shape,
-    position: [f32; 3],
+    local: Local,
     size: [f32; 3],
     color: String,
 }
@@ -37,6 +107,15 @@ enum Node {
         position: [f32; 3],
         illuminance: f32,
     },
+    Group {
+        id: u32,
+        local: Local,
+    },
+    Model {
+        id: u32,
+        local: Local,
+        source: Source,
+    },
     Solid(Solid),
 }
 
@@ -45,6 +124,8 @@ pub struct SceneData {
     eye: Vec3,
     sun: Vec3,
     illuminance: f32,
+    groups: Vec<(u32, Local)>,
+    models: Vec<(u32, Local, Source)>,
     solids: Vec<Solid>,
 }
 
@@ -58,8 +139,42 @@ impl SceneData {
         let mut light = None;
         let mut ids = BTreeSet::new();
         let mut solids = Vec::new();
+        let mut groups = Vec::new();
+        let mut depths = BTreeMap::new();
+        let mut models = Vec::new();
         for v in nodes {
             let node = Node::deserialize(v).map_err(|e| format!("场景格式错误：{e}"))?;
+            // The TSX registry inserts parents first. A single pass rejects missing
+            // parents, cycles, non-group parents and excessive nesting.
+            let spatial = match &node {
+                Node::Solid(s) => Some((s.id, &s.local)),
+                Node::Group { id, local } | Node::Model { id, local, .. } => Some((*id, local)),
+                _ => None,
+            };
+            if let Some((id, local)) = spatial {
+                if !ids.insert(id) {
+                    return Err("节点 ID 重复".into());
+                }
+                if !local.position.iter().all(|v| v.abs() <= 10000.)
+                    || !local.rotation.iter().all(|v| v.is_finite())
+                    || !local
+                        .scale
+                        .iter()
+                        .all(|v| (0.001..=1000.).contains(&v.abs()))
+                {
+                    return Err("节点位置、旋转或缩放超出范围".into());
+                }
+                let depth = match local.parent {
+                    None => 0,
+                    Some(parent) => *depths.get(&parent).ok_or("父组不存在")?,
+                };
+                if matches!(node, Node::Group { .. }) {
+                    if depth >= 32 {
+                        return Err("分组最多嵌套 32 层".into());
+                    }
+                    depths.insert(id, depth + 1);
+                }
+            }
             match node {
                 Node::Camera { position } => {
                     if eye.replace(direction(position)?).is_some() {
@@ -77,13 +192,13 @@ impl SceneData {
                         return Err("仅支持一盏平行光".into());
                     }
                 }
+                Node::Group { id, local } => groups.push((id, local)),
+                Node::Model { id, local, source } => {
+                    source.validate()?;
+                    models.push((id, local, source));
+                }
                 Node::Solid(solid) => {
-                    if !ids.insert(solid.id) {
-                        return Err("模型 ID 重复".into());
-                    }
-                    if !solid.size.iter().all(|n| (0.001..=1000.).contains(n))
-                        || !solid.position.iter().all(|n| n.abs() <= 10_000.)
-                    {
+                    if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
                         return Err("模型位置或尺寸超出范围".into());
                     }
                     let color = solid.color.as_bytes();
@@ -97,8 +212,8 @@ impl SceneData {
                 }
             }
         }
-        if solids.len() > 1024 {
-            return Err("最多支持 1024 个模型".into());
+        if ids.len() > 1024 {
+            return Err("最多支持 1024 个空间节点".into());
         }
         let (sun, illuminance) = light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100.));
         Ok(Self {
@@ -106,6 +221,8 @@ impl SceneData {
             sun,
             illuminance,
             solids,
+            groups,
+            models,
         })
     }
 }
@@ -127,6 +244,9 @@ struct Object {
 
 pub struct Graph {
     camera: Entity,
+    eye: Vec3,
+    groups: BTreeMap<u32, Entity>,
+    models: BTreeMap<u32, Model>,
     light: Entity,
     root: Entity,
     cube: Handle<Mesh>,
@@ -136,7 +256,7 @@ pub struct Graph {
 
 impl Graph {
     pub fn count(&self) -> usize {
-        self.objects.len()
+        self.objects.len() + self.models.len()
     }
 
     pub fn new(world: &mut World) -> Self {
@@ -160,12 +280,32 @@ impl Graph {
         let ball = meshes.add(Sphere::new(0.5));
         Self {
             camera,
+            eye: Vec3::new(4.7, 3.7, 7.),
+            groups: BTreeMap::new(),
+            models: BTreeMap::new(),
             light,
             root,
             cube,
             ball,
             objects: BTreeMap::new(),
         }
+    }
+
+    pub fn poll_models(&mut self, world: &mut World) -> Result<bool, String> {
+        let mut ready = true;
+        for model in self.models.values_mut() {
+            ready &= model.poll(world)?;
+        }
+        Ok(ready)
+    }
+
+    pub fn set_view(&self, world: &mut World, orbit: Option<&Orbit>) -> Result<(), String> {
+        let transform = match orbit {
+            Some(orbit) => orbit.pose(self.eye)?,
+            None => Transform::from_translation(self.eye).looking_at(Vec3::ZERO, Vec3::Y),
+        };
+        world.entity_mut(self.camera).insert(transform);
+        Ok(())
     }
 
     pub fn rotate(&self, world: &mut World, angle: f32) {
@@ -175,9 +315,7 @@ impl Graph {
     }
 
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
-        world
-            .entity_mut(self.camera)
-            .insert(Transform::from_translation(scene.eye).looking_at(Vec3::ZERO, Vec3::Y));
+        self.eye = scene.eye;
         world.entity_mut(self.light).insert((
             Transform::from_translation(scene.sun).looking_at(Vec3::ZERO, Vec3::Y),
             DirectionalLight {
@@ -185,6 +323,39 @@ impl Graph {
                 ..default()
             },
         ));
+        let mut old_groups = std::mem::take(&mut self.groups);
+        for (id, local) in scene.groups {
+            let entity = old_groups
+                .remove(&id)
+                .unwrap_or_else(|| world.spawn(Visibility::default()).id());
+            world
+                .entity_mut(entity)
+                .insert((local.transform(Vec3::ONE), ChildOf(local.parent(self))));
+            self.groups.insert(id, entity);
+        }
+        let mut old_models = std::mem::take(&mut self.models);
+        for (id, local, source) in scene.models {
+            let transform = local.transform(Vec3::ONE);
+            let parent = local.parent(self);
+            let model = match old_models.remove(&id) {
+                Some(old) if old.source == source => {
+                    world
+                        .entity_mut(old.entity)
+                        .insert((transform, ChildOf(parent)));
+                    old
+                }
+                old => {
+                    if let Some(old) = old {
+                        world.despawn(old.entity);
+                    }
+                    Model::spawn(world, source, parent, transform)
+                }
+            };
+            self.models.insert(id, model);
+        }
+        for old in old_models.into_values() {
+            world.despawn(old.entity);
+        }
         let mut previous = std::mem::take(&mut self.objects);
         for spec in scene.solids {
             let id = spec.id;
@@ -192,8 +363,8 @@ impl Graph {
                 Shape::Box => &self.cube,
                 Shape::Sphere => &self.ball,
             };
-            let transform =
-                Transform::from_translation(spec.position.into()).with_scale(spec.size.into());
+            let transform = spec.local.transform(spec.size.into());
+            let parent = spec.local.parent(self);
             let object = if let Some(mut old) = previous.remove(&id) {
                 if old.spec != spec {
                     if old.spec.color != spec.color {
@@ -201,9 +372,11 @@ impl Graph {
                         *materials.get_mut(&old.material).expect("live material") =
                             material(&spec.color);
                     }
-                    world
-                        .entity_mut(old.entity)
-                        .insert((Mesh3d(mesh.clone()), transform));
+                    world.entity_mut(old.entity).insert((
+                        Mesh3d(mesh.clone()),
+                        transform,
+                        ChildOf(parent),
+                    ));
                     old.spec = spec;
                 }
                 old
@@ -216,7 +389,7 @@ impl Graph {
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(handle.clone()),
                         transform,
-                        ChildOf(self.root),
+                        ChildOf(parent),
                     ))
                     .id();
                 Object {
@@ -229,6 +402,12 @@ impl Graph {
         }
         for object in previous.into_values() {
             world.despawn(object.entity);
+        }
+        // Removing a group recursively removes its remaining descendants.
+        for entity in old_groups.into_values() {
+            if let Ok(group) = world.get_entity_mut(entity) {
+                group.despawn();
+            }
         }
     }
 }
@@ -249,7 +428,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn solid(id: u32) -> serde_json::Value {
-        json!({"type":"solid","id":id,"shape":"box","position":[0,0,0],"size":[1,1,1],"color":"#2288ff"})
+        json!({"type":"solid","id":id,"shape":"box","local":{},"size":[1,1,1],"color":"#2288ff"})
     }
 
     #[test]
@@ -291,5 +470,75 @@ mod tests {
             Color::linear_rgb(1., 0., 0.)
         );
         assert!(world.get_entity(removed).is_err());
+    }
+
+    #[test]
+    fn nested_groups_transform_and_release_descendants() {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin);
+        let world = app.world_mut();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let mut graph = Graph::new(world);
+        let outer = json!({"type":"group","id":1,"local":{"position":[3,0,0],
+            "rotation":[0,0,std::f32::consts::FRAC_PI_2],"scale":[2,2,2]}});
+        let inside = json!({"type":"group","id":2,"local":{"parent":1,"position":[1,0,0]}});
+        let mut child = solid(3);
+        child["local"] = json!({"parent":2,"position":[0,1,0],"scale":[1,2,1]});
+        graph.apply(
+            world,
+            SceneData::parse(&json!([outer, inside, child])).unwrap(),
+        );
+        app.update();
+        let world = app.world_mut();
+        let entity = graph.objects[&3].entity;
+        let t = world.get::<GlobalTransform>(entity).unwrap();
+        assert!(t.translation().abs_diff_eq(Vec3::new(1., 2., 0.), 0.0001));
+        assert!(
+            t.to_scale_rotation_translation()
+                .0
+                .abs_diff_eq(Vec3::new(2., 4., 2.), 0.0001)
+        );
+        let group = graph.groups[&2];
+        graph.apply(world, SceneData::parse(&json!([solid(3)])).unwrap());
+        assert_eq!(world.get::<ChildOf>(entity).unwrap().parent(), graph.root);
+        assert!(world.get_entity(group).is_err());
+        assert_eq!(graph.count(), 1);
+    }
+
+    #[test]
+    fn rejects_orphan_cycles_and_singular_transforms() {
+        let group = |id, parent| json!({"type":"group","id":id,"local":{"parent":parent}});
+        assert!(SceneData::parse(&json!([group(1, 2), group(2, 1)])).is_err());
+        assert!(SceneData::parse(&json!([solid(1), group(2, 1)])).is_err());
+        let mut object = solid(1);
+        object["local"] = json!({"scale":[1,0,1]});
+        assert!(SceneData::parse(&json!([object])).is_err());
+    }
+
+    #[test]
+    fn orbit_constrains_zoom_and_keeps_target_in_front() {
+        let eye = Vec3::new(0., 0., 10.);
+        let mut orbit = Orbit {
+            target: [0.; 3],
+            yaw: 0.,
+            pitch: 0.,
+            zoom: 0.,
+            pan: [0.; 2],
+            min_distance: 2.,
+            max_distance: 15.,
+        };
+        assert_eq!(orbit.pose(eye).unwrap().translation, eye);
+        orbit.yaw = std::f32::consts::FRAC_PI_2;
+        orbit.zoom = 5.;
+        let view = orbit.pose(eye).unwrap();
+        assert!(view.translation.abs_diff_eq(Vec3::X * 15., 0.0001));
+        orbit.zoom = -5.;
+        orbit.pitch = 3.;
+        let view = orbit.pose(eye).unwrap();
+        assert!((view.translation.length() - 2.).abs() < 0.0001);
+        assert!(view.translation.normalize().dot(*view.forward()) < -0.999);
+        orbit.min_distance = 25.;
+        assert!(orbit.pose(eye).is_err());
     }
 }

@@ -1,16 +1,17 @@
 import { batch, mount, reduceMotion, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Camera3D, Canvas3D, DirectionalLight, type FrameInfo } from "nsh-bevy";
+import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Orbit, palettes, Peaks } from "./src/models";
 import { Action, Choices } from "./src/ui";
 
-const models = ["魔方", "星轨", "峰阵"];
+const models = ["魔方", "星轨", "峰阵", "飞船"];
 const rates = [0.28, 0.62, 1.35];
 
 function App() {
   const model = signal(0);
   const palette = signal(0);
   const rate = signal(1);
+  const pose = signal(0);
   const playing = signal(!reduceMotion());
   const reset = signal(0);
   const status = signal("正在连接 Bevy…");
@@ -26,6 +27,7 @@ function App() {
       model.set(0);
       palette.set(0);
       rate.set(1);
+      pose.set(0);
       playing.set(!reduceMotion());
       reset.update((n) => n + 1);
     });
@@ -40,11 +42,23 @@ function App() {
           onRendered={rendered}
           onFault={(error) => fault.set(error)}
         >
+          <OrbitControls minDistance={4} maxDistance={22} />
           <Camera3D position={[4.7, 3.7, 7]} />
           <DirectionalLight position={[1.8, 6, 4]} illuminance={3100} />
-          <If when={model() === 0}><Cube colors={palettes[palette()]} /></If>
-          <If when={model() === 1}><Orbit colors={palettes[palette()]} /></If>
-          <If when={model() === 2}><Peaks colors={palettes[palette()]} /></If>
+          <Group
+            rotation={pose() === 1 ? [0.18, 0.34, -0.42] : [0, 0, 0]}
+            scale={pose() === 2 ? 0.68 : 1}>
+            <If when={model() === 0}><Cube colors={palettes[palette()]} /></If>
+            <If when={model() === 1}><Orbit colors={palettes[palette()]} /></If>
+            <If when={model() === 2}><Peaks colors={palettes[palette()]} /></If>
+            <If when={model() === 3}>
+              <Group rotation={[0, 0.38, 0]} position={[0, 0.18, 0]}>
+                <GLTFModel src="aster.glb" scale={1.22} />
+                <Sphere position={[0, -1.92, 0]} scale={[1, 1.6, 1]} radius={0.16} color={palettes[palette()][2]} />
+                <Sphere position={[0, -2.35, 0]} radius={0.10} color={palettes[palette()][3]} />
+              </Group>
+            </If>
+          </Group>
         </Canvas3D>
         <View class="flex-row items-center px-5 h-11 gap-3 border-t border-border">
           <Text class="text-sm font-semibold text-foreground">{models[model()]}</Text>
@@ -53,15 +67,20 @@ function App() {
           </Text>
         </View>
       </View>
-      <View class="w-72 border-l border-border bg-card p-6 gap-6">
+      <View class="w-80 border-l border-border bg-card p-5 gap-4">
         <View class="gap-1">
           <Text class="text-xl font-semibold text-card-foreground">场景控制</Text>
-          <Text class="text-sm text-muted-foreground">NSH 0.10.1  ×  Bevy 0.20.1</Text>
+          <Text class="text-sm text-muted-foreground">nsh-bevy 0.2.0   /   Bevy 0.20.1</Text>
         </View>
-        <Choices title="模型" options={models} value={model()} change={(i) => model.set(i)} />
+        <Choices title="模型" options={models} value={model()} change={(i) => batch(() => {
+          model.set(i);
+          reset.update((n) => n + 1);
+        })} />
         <Choices title="配色" options={["冰川", "日落", "青竹"]} value={palette()} change={(i) => palette.set(i)} />
+        <Choices title="姿态" options={["原始", "倾斜", "缩小"]} value={pose()} change={(i) => pose.set(i)} />
         <Choices title="转速" options={["慢速", "标准", "快速"]} value={rate()} change={(i) => rate.set(i)} />
         <View class="flex-1" />
+        <Text class="text-sm text-muted-foreground">左键环绕 · 右键平移 · 滚轮缩放</Text>
         <View class="gap-2">
           <Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} />
           <Action label="重置场景" onPress={defaults} />
@@ -73,7 +92,7 @@ function App() {
 
 mount(() => (
   <Window id="main" title="NSH × Bevy   /   场景实验室"
-    defaultSize={{ width: 1000, height: 634 }} minSize={{ width: 760, height: 540 }}>
+    defaultSize={{ width: 1040, height: 680 }} minSize={{ width: 820, height: 604 }}>
     {App}
   </Window>
 ));

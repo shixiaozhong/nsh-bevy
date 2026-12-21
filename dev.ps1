@@ -19,6 +19,8 @@ try {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
             nsh test App.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Playground tests failed." }
+            nsh test Render.test.tsx --target windows --headless
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "NSH $Action failed ($LASTEXITCODE)." }

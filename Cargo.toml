@@ -1,6 +1,6 @@
 [package]
 name = "nsh-bevy"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -13,6 +13,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_window", "bevy_render",
     "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_mesh",
     "bevy_camera", "bevy_color", "bevy_image", "bevy_shader", "bevy_material",
+    "bevy_gltf", "reflect_auto_register", "png", "jpeg",
 ] }
 pollster = "0.4"
 log = "0.4"
@@ -21,4 +22,3 @@ log = "0.4"
 
 [profile.dev]
 debug = 0
-

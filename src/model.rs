@@ -1,0 +1,132 @@
+//! Each instance owns its hierarchy; Bevy shares the underlying file assets.
+use bevy::{
+    asset::{LoadState, RecursiveDependencyLoadState},
+    gltf::GltfLoaderSettings,
+    prelude::*,
+    world_serialization::WorldInstance,
+};
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub src: String,
+    pub scene: Option<usize>,
+}
+
+impl Source {
+    pub fn validate(&self) -> Result<(), String> {
+        let path = &self.src;
+        if path.len() > 512
+            || path.contains([':', '#', '?', '\\', '\0'])
+            || path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | "..") || part.ends_with([' ', '.']))
+            || !matches!(path.rsplit_once('.'), Some((_, "gltf" | "glb")))
+        {
+            return Err("GLTFModel 需要 assets 内的相对 .glb 或 .gltf 路径".into());
+        }
+        Ok(())
+    }
+}
+
+pub struct Model {
+    pub entity: Entity,
+    pub source: Source,
+    asset: Handle<Gltf>,
+    ready: bool,
+}
+
+impl Model {
+    pub fn spawn(world: &mut World, source: Source, parent: Entity, transform: Transform) -> Self {
+        let asset = world
+            .resource::<AssetServer>()
+            .load_builder()
+            .with_settings(|settings: &mut GltfLoaderSettings| {
+                settings.load_cameras = false;
+                settings.load_lights = false;
+            })
+            .load(source.src.clone());
+        let entity = world
+            .spawn((transform, Visibility::default(), ChildOf(parent)))
+            .id();
+        Self {
+            entity,
+            source,
+            asset,
+            ready: false,
+        }
+    }
+
+    pub fn poll(&mut self, world: &mut World) -> Result<bool, String> {
+        if self.ready {
+            return Ok(true);
+        }
+        let server = world.resource::<AssetServer>();
+        let path = &self.source.src;
+        match server.get_load_states(self.asset.id()) {
+            Some((LoadState::Failed(error), _, _))
+            | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
+                log::error!("GLTFModel {path}: {error}");
+                return Err(format!("加载失败：{path}，请检查模型及依赖文件"));
+            }
+            _ if !server.is_loaded_with_dependencies(self.asset.id()) => return Ok(false),
+            _ => {}
+        }
+        if world.get::<WorldAssetRoot>(self.entity).is_none() {
+            let gltf = world
+                .resource::<Assets<Gltf>>()
+                .get(&self.asset)
+                .ok_or_else(|| format!("找不到模型：{path}"))?;
+            let scene = match self.source.scene {
+                Some(i) => gltf.scenes.get(i),
+                None => gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()),
+            }
+            .ok_or_else(|| format!("模型中找不到指定场景：{path}"))?;
+            let root = WorldAssetRoot(scene.clone());
+            world.entity_mut(self.entity).insert(root);
+        }
+        self.ready = world
+            .get::<WorldInstance>(self.entity)
+            .is_some_and(|instance| {
+                world
+                    .resource::<WorldInstanceSpawner>()
+                    .instance_is_ready(**instance)
+            });
+        Ok(self.ready)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_accepts_model_paths_in_the_asset_directory() {
+        for src in [
+            "../a.glb",
+            "/a.gltf",
+            "C:/a.glb",
+            "a\\b.glb",
+            "a.glb#Scene0",
+            "a.bin",
+            "x/../a.glb",
+        ] {
+            assert!(
+                Source {
+                    src: src.into(),
+                    scene: None
+                }
+                .validate()
+                .is_err(),
+                "{src}"
+            );
+        }
+        assert!(
+            Source {
+                src: "models/飞船.glb".into(),
+                scene: Some(1)
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+}

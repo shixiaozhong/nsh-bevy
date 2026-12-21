@@ -15,7 +15,7 @@ use bevy::{
 use nsh_core::JsonValue;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
-use crate::graph::{Graph, SceneData, TARGET};
+use crate::graph::{Graph, Orbit, SceneData, TARGET};
 
 #[derive(Default)]
 pub struct Scene {
@@ -23,6 +23,10 @@ pub struct Scene {
     graph: Option<Graph>,
     pending: Option<SceneData>,
     invalid: Option<String>,
+    orbit: Option<Orbit>,
+    view_dirty: bool,
+    view_error: Option<String>,
+    loading: bool,
     report: bool,
     settle_frames: u8,
     speed: f32,
@@ -94,8 +98,20 @@ impl GpuRenderer for Scene {
         };
         let mut app = App::new();
         // No winit or pipelined rendering. Finish submission before NSH presents.
+        let assets = match std::env::current_dir() {
+            Ok(dir) => dir.join("assets"),
+            Err(err) => {
+                self.failure = Some(err.to_string());
+                return;
+            }
+        };
+        log::info!("Bevy asset root: {}", assets.display());
         app.add_plugins(
             DefaultPlugins
+                .set(AssetPlugin {
+                    file_path: assets.to_string_lossy().into_owned(),
+                    ..default()
+                })
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: ExitCondition::DontExit,
@@ -134,6 +150,22 @@ impl GpuRenderer for Scene {
                 }
                 self.report = true;
             }
+            "orbit" => {
+                match serde_json::from_value::<Option<Orbit>>(value.cloned().unwrap_or_default()) {
+                    Ok(orbit) => {
+                        self.orbit = orbit;
+                        self.view_dirty = true;
+                        if self.view_error.take().is_some() {
+                            self.report = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.view_error = Some(format!("OrbitControls 参数无效：{e}"));
+                        self.view_dirty = false;
+                        self.report = true;
+                    }
+                }
+            }
             "speed" => {
                 self.speed = value
                     .and_then(JsonValue::as_f64)
@@ -152,7 +184,7 @@ impl GpuRenderer for Scene {
     fn animating(&self) -> bool {
         self.failure.is_none()
             && self.invalid.is_none()
-            && (self.speed != 0. || self.settle_frames > 0)
+            && (self.loading || self.speed != 0. || self.settle_frames > 0)
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
@@ -176,6 +208,30 @@ impl GpuRenderer for Scene {
         let world = apps.main.world_mut();
         if let Some(scene) = self.pending.take() {
             graph.apply(world, scene);
+            self.view_dirty = true;
+            self.loading = true;
+        }
+        if self.view_dirty {
+            self.view_dirty = false;
+            self.view_error = graph.set_view(world, self.orbit.as_ref()).err();
+            if self.view_error.is_some() {
+                self.report = true;
+            }
+        }
+        if self.loading {
+            match graph.poll_models(world) {
+                Ok(true) => {
+                    self.loading = false;
+                }
+                Ok(false) => {
+                    self.settle_frames = 4;
+                }
+                Err(e) => {
+                    self.loading = false;
+                    self.invalid = Some(e);
+                    self.report = true;
+                }
+            }
         }
         // A frame target may be replaced even when its pixel size stays unchanged.
         world.resource_mut::<ManualTextureViews>().insert(
@@ -199,11 +255,12 @@ impl GpuRenderer for Scene {
             frame.emit("fault", error.0.clone().into());
         } else if self.report || self.size != size {
             self.size = size;
-            self.report = self.settle_frames != 0 && self.invalid.is_none();
+            self.report =
+                self.settle_frames != 0 && self.invalid.is_none() && self.view_error.is_none();
             if self.report {
                 return;
             }
-            if let Some(message) = &self.invalid {
+            if let Some(message) = self.invalid.as_ref().or(self.view_error.as_ref()) {
                 frame.emit("fault", message.clone().into());
             } else {
                 frame.emit(
