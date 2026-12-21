@@ -1,7 +1,9 @@
 //! A snapshot is validated in full before touching any live entities.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::camera::Framing;
 use crate::model::{Model, Source};
+use crate::nodes::{self, Override};
 use crate::{material::Paint, picking::Target};
 use bevy::{
     camera::{ManualTextureViewHandle, RenderTarget},
@@ -40,7 +42,7 @@ impl Local {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Orbit {
     target: [f32; 3],
@@ -116,6 +118,8 @@ enum Node {
         id: u32,
         local: Local,
         source: Source,
+        #[serde(default)]
+        nodes: Vec<Override>,
     },
     Solid(Solid),
 }
@@ -126,7 +130,7 @@ pub struct SceneData {
     sun: Vec3,
     illuminance: f32,
     groups: Vec<(u32, Local)>,
-    models: Vec<(u32, Local, Source)>,
+    models: Vec<(u32, Local, Source, Vec<Override>)>,
     solids: Vec<Solid>,
 }
 
@@ -194,9 +198,15 @@ impl SceneData {
                     }
                 }
                 Node::Group { id, local } => groups.push((id, local)),
-                Node::Model { id, local, source } => {
+                Node::Model {
+                    id,
+                    local,
+                    source,
+                    nodes,
+                } => {
                     source.validate()?;
-                    models.push((id, local, source));
+                    nodes::validate(&nodes)?;
+                    models.push((id, local, source, nodes));
                 }
                 Node::Solid(solid) => {
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
@@ -286,18 +296,49 @@ impl Graph {
         }
     }
 
-    pub fn poll_models(&mut self, world: &mut World) -> Result<bool, String> {
+    pub fn poll_models(
+        &mut self,
+        world: &mut World,
+        events: &mut Vec<serde_json::Value>,
+    ) -> Result<bool, String> {
         let mut ready = true;
-        for model in self.models.values_mut() {
-            ready &= model.poll(world)?;
+        let mut error = None;
+        for (&id, model) in &mut self.models {
+            match model.poll(world, id, events) {
+                Ok(loaded) => ready &= loaded,
+                Err(e) => {
+                    error.get_or_insert(e);
+                }
+            }
+        }
+        if ready && let Some(e) = error {
+            return Err(e);
         }
         Ok(ready)
     }
 
-    pub fn set_view(&self, world: &mut World, orbit: Option<&Orbit>) -> Result<(), String> {
+    pub fn set_view(
+        &self,
+        world: &mut World,
+        orbit: Option<&Orbit>,
+        framing: Option<Framing>,
+    ) -> Result<(), String> {
+        let (eye, target) = if let Some(f) = framing {
+            let initial = orbit.map_or(Vec3::ZERO, |o| o.target.into());
+            (
+                f.center + (self.eye - initial).normalize_or_zero() * f.distance,
+                f.center,
+            )
+        } else {
+            (self.eye, orbit.map_or(Vec3::ZERO, |o| o.target.into()))
+        };
         let transform = match orbit {
-            Some(orbit) => orbit.pose(self.eye)?,
-            None => Transform::from_translation(self.eye).looking_at(Vec3::ZERO, Vec3::Y),
+            Some(orbit) => Orbit {
+                target: target.to_array(),
+                ..orbit.clone()
+            }
+            .pose(eye)?,
+            None => Transform::from_translation(eye).looking_at(target, Vec3::Y),
         };
         world.entity_mut(self.camera).insert(transform);
         Ok(())
@@ -323,16 +364,18 @@ impl Graph {
             let entity = old_groups
                 .remove(&id)
                 .unwrap_or_else(|| world.spawn(Visibility::default()).id());
-            world
-                .entity_mut(entity)
-                .insert((local.transform(Vec3::ONE), ChildOf(local.parent(self))));
+            world.entity_mut(entity).insert((
+                Target(id),
+                local.transform(Vec3::ONE),
+                ChildOf(local.parent(self)),
+            ));
             self.groups.insert(id, entity);
         }
         let mut old_models = std::mem::take(&mut self.models);
-        for (id, local, source) in scene.models {
+        for (id, local, source, overrides) in scene.models {
             let transform = local.transform(Vec3::ONE);
             let parent = local.parent(self);
-            let model = match old_models.remove(&id) {
+            let mut model = match old_models.remove(&id) {
                 Some(old) if old.source == source => {
                     world
                         .entity_mut(old.entity)
@@ -346,6 +389,7 @@ impl Graph {
                     Model::spawn(world, source, parent, transform)
                 }
             };
+            model.configure(overrides);
             world.entity_mut(model.entity).insert(Target(id));
             self.models.insert(id, model);
         }

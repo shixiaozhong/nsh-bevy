@@ -11,16 +11,26 @@
 | DirectionalLight | position 三元组，illuminance 单位 lux，范围 0 到 100000。未声明时使用 3100 lux 的默认光源。 |
 | Box | 可选 color、material，position 默认原点，size 为三个方向的边长，默认 [1, 1, 1]。 |
 | Sphere | 可选 color、material，position 默认原点，radius 默认为 0.5。 |
-| StandardMaterial | Box 或 Sphere 的材质。color 默认继承几何体颜色或白色，emissive 默认黑色。metalness、roughness、opacity 范围均为 0 到 1，分别默认 0、0.55、1。 |
+| StandardMaterial | Box、Sphere 或 ModelNode 的材质。color 默认继承几何体颜色或白色，emissive 默认黑色。metalness、roughness、opacity 范围均为 0 到 1，分别默认 0、0.55、1。 |
 | Group | 变换容器，按嵌套顺序相乘，上限 32 层。 |
 | OrbitControls | 每个画布一份，enabled 默认 true，target 默认为原点，minDistance 与 maxDistance 默认 0.25 和 200，有效范围 0.01 到 10000。 |
-| GLTFModel | src 是相对应用 assets 目录的本地路径，scene 是可选的零基索引。默认使用文件指定场景或首个场景。 |
+| GLTFModel | src 是相对应用 assets 目录的本地路径，scene 是可选的零基索引。默认使用文件指定场景或首个场景。支持 onLoad 和 onError。 |
+| ModelNode | 在 GLTFModel 内按 name 覆盖原节点的 visible、highlighted、position、rotation、scale 和 material。 |
 
 Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ 欧拉弧度，scale 可传数值或 XYZ 三元组，每轴绝对值范围 0.001 到 1000。每个局部变换先缩放、再旋转、最后平移，沿 Bevy ChildOf 关系逐层合成。模型和组挂载时分配稳定 ID，父组必须先于子节点注册。相机和方向光独立于场景旋转根节点。
 
 颜色使用 `#RRGGBB`。材质按 UNORM 预览调色，不保证精确的 sRGB 还原。最多一台相机、一盏光和 1024 个空间节点（含组和模型实例）。方向向量长度须在 0.1 到 1000 之间，几何尺寸（含球直径）须在 0.001 到 1000 之间。
 
 `onRendered({ width, height, backend, count })` 表示 Bevy 已处理新场景或尺寸，不能用作 GPU 完成栅栏。无效数据由 `onFault(message)` 返回，保留上次有效场景。修复数据后可以继续渲染。设备初始化或渲染器失败则需要重新挂载画布。
+
+## 第四阶段 · 模型实例与相机
+
+- `GLTFModel.onLoad(info)` 在实例就绪后触发。ModelInfo 含业务 id、src、请求的 scene 以及 nodes 数组。每个 ModelNodeInfo 给出 name、parent（顶层为 null）、meshCount（直接挂载的网格图元数）和原始局部 position、rotation、scale。场景包装实体和内部图元不作为节点列出。此时可发相机命令，画面完成调度的通知仍用 onRendered。
+- 同一实例改变外部变换或节点控制项不重复触发 onLoad。换文件、切换场景或重新挂载会重新加载。文件读取、依赖或场景索引错误触发 `onError(message)`，并通过画布 onFault 汇总。路径格式、重复控制项和无效材质属于场景校验错误，查 onFault。
+- `ModelNode` 的 name 必须匹配文件节点，大小写敏感。相同名称匹配全部同名节点，同一实例只声明一份同名控制项。建议导出时让节点名称唯一。不存在的名称由 onFault 报告。选择事件仍由 GLTFModel 接收，使用 event.nodeName 定位。
+- 各变换属性独立覆盖原局部值，旋转为 XYZ 弧度。隐藏父级后整棵子树不可见且不可拾取。材质与琥珀色高亮沿层级继承，子级可用 highlighted={false} 关闭继承的高亮。材质使用 material 属性或 StandardMaterial 子组件。移除覆盖后恢复导入值和原始材质句柄，不会修改另一个实例共享的材质。
+- 每个画布创建一个稳定的 `createCameraController()`，传给 `Canvas3D.camera`，挂载后调用。用 `focus(id)` 聚焦 Group、Box、Sphere 或 GLTFModel，用 `focus(id, nodeName)` 聚焦模型零件及后代。`fit()` 取景全部可见网格，`reset()` 仅重置相机。Canvas3D 的 reset 计数还会归零场景旋转。
+- 取景按命令执行一次，采用初始观察方向，基于当前世界变换、可见网格包围盒、投影视角和宽高比计算距离。之后 OrbitControls 围绕新中心操作。缩放范围仍受 minDistance 和 maxDistance 限制。尺寸或模型位置改变后可再次 fit。取景不处理其他零件遮挡，目标不存在或全部隐藏时触发 onFault。
 
 ## 拾取与事件
 
@@ -32,7 +42,7 @@ Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ
 
 ## 材质
 
-每个几何体使用一个 StandardMaterial 子组件或一个 `material` 属性，材质内的 color 优先。单独使用几何体的 color 时沿用 v0.2 的自发光调色。opacity 小于 1 时使用 AlphaMode::Blend，半透明表面可拾取，完全透明的材质不挡住后方对象。glTF 使用文件内材质。复杂相交透明表面的排序受 Bevy 混合管线限制。
+每个几何体使用一个 StandardMaterial 子组件或一个 `material` 属性，材质内的 color 优先。单独使用几何体的 color 时沿用第二阶段的自发光调色。opacity 小于 1 时使用 AlphaMode::Blend，半透明表面可拾取，完全透明的材质不挡住后方对象。glTF 使用文件内材质。复杂相交透明表面的排序受 Bevy 混合管线限制。
 
 ## 分工
 

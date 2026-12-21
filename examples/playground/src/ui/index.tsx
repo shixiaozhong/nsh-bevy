@@ -41,3 +41,18 @@ export function Choices(props: {
     </View>
   );
 }
+
+export function NodeRow(props: {
+  label: string; selected: boolean; indent: number; state: string; onPress: () => void;
+}) {
+  return (
+    <Toggle pressed={props.selected} onChange={props.onPress}
+      class="h-10 flex-row items-center px-2 rounded-md gap-2 border border-transparent hover:bg-muted active:opacity-70 aria-pressed:bg-accent focus-visible:border-ring">
+      <View class={props.indent === 2 ? "w-6" : props.indent === 1 ? "w-2" : "w-0"} />
+      <Text class={props.selected ? "flex-1 text-sm text-accent-foreground font-semibold" : "flex-1 text-sm text-foreground"}>
+        {props.label}
+      </Text>
+      <Text class="text-xs text-muted-foreground">{props.state}</Text>
+    </Toggle>
+  );
+}

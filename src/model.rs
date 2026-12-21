@@ -1,10 +1,12 @@
 //! Each instance owns its hierarchy; Bevy shares the underlying file assets.
+use crate::nodes::{Override, Parts};
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState},
     gltf::GltfLoaderSettings,
     prelude::*,
     world_serialization::WorldInstance,
 };
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,7 +35,10 @@ pub struct Model {
     pub entity: Entity,
     pub source: Source,
     asset: Handle<Gltf>,
-    ready: bool,
+    parts: Option<Parts>,
+    overrides: Vec<Override>,
+    dirty: bool,
+    failed: Option<String>,
 }
 
 impl Model {
@@ -53,14 +58,58 @@ impl Model {
             entity,
             source,
             asset,
-            ready: false,
+            parts: None,
+            overrides: vec![],
+            dirty: false,
+            failed: None,
         }
     }
 
-    pub fn poll(&mut self, world: &mut World) -> Result<bool, String> {
-        if self.ready {
-            return Ok(true);
+    pub fn configure(&mut self, items: Vec<Override>) {
+        if self.overrides != items {
+            self.overrides = items;
+            self.dirty = true;
         }
+    }
+
+    pub fn poll(
+        &mut self,
+        world: &mut World,
+        id: u32,
+        events: &mut Vec<Value>,
+    ) -> Result<bool, String> {
+        if let Some(e) = &self.failed {
+            return Err(e.clone());
+        }
+        if self.parts.is_none() {
+            let mut event = json!({"id":id,"src":self.source.src,"scene":self.source.scene});
+            match self.load(world) {
+                Ok(false) => return Ok(false),
+                Err(e) => {
+                    event["error"] = json!(e);
+                    events.push(event);
+                    self.failed = Some(e.clone());
+                    return Err(e);
+                }
+                Ok(true) => {
+                    let parts = Parts::read(world, self.entity);
+                    event["nodes"] = json!(parts.describe());
+                    events.push(event);
+                    self.parts = Some(parts);
+                }
+            }
+        }
+        if self.dirty {
+            self.parts
+                .as_mut()
+                .expect("loaded")
+                .apply(world, &self.overrides)?;
+            self.dirty = false;
+        }
+        Ok(true)
+    }
+
+    fn load(&self, world: &mut World) -> Result<bool, String> {
         let server = world.resource::<AssetServer>();
         let path = &self.source.src;
         match server.get_load_states(self.asset.id()) {
@@ -85,14 +134,14 @@ impl Model {
             let root = WorldAssetRoot(scene.clone());
             world.entity_mut(self.entity).insert(root);
         }
-        self.ready = world
+        let ready = world
             .get::<WorldInstance>(self.entity)
             .is_some_and(|instance| {
                 world
                     .resource::<WorldInstanceSpawner>()
                     .instance_is_ready(**instance)
             });
-        Ok(self.ready)
+        Ok(ready)
     }
 }
 

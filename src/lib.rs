@@ -2,9 +2,11 @@
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
 
+mod camera;
 mod graph;
 mod material;
 mod model;
+mod nodes;
 mod picking;
 mod renderer;
 

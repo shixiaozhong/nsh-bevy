@@ -2,12 +2,23 @@ import { batch, mount, reduceMotion, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
+import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
 
 const models = ["魔方", "星轨", "峰阵", "飞船", "设备"];
 const rates = [0.28, 0.62, 1.35];
 
 function App() {
+  const viewing = signal(false);
+  return (
+    <View class="flex-1">
+      <If when={!viewing()}><Playground open={() => viewing.set(true)} /></If>
+      <If when={viewing()}><Viewer close={() => viewing.set(false)} /></If>
+    </View>
+  );
+}
+
+function Playground(props: { open: () => void }) {
   const selected = signal("");
   const finish = signal(0);
   const model = signal(0);
@@ -80,9 +91,9 @@ function App() {
         </View>
       </View>
       <View class="w-80 border-l border-border bg-card p-5 gap-4">
-        <View class="gap-1">
-          <Text class="text-xl font-semibold text-card-foreground">场景控制</Text>
-          <Text class="text-sm text-muted-foreground">nsh-bevy 0.3.0   /   Bevy 0.20.1</Text>
+        <View class="flex-row items-center gap-3">
+          <Text class="flex-1 text-xl font-semibold text-card-foreground">场景控制</Text>
+          <View class="w-36"><Action label="三维设备查看器" onPress={props.open} /></View>
         </View>
         <Choices title="模型" options={models} value={model()} change={(i) => batch(() => {
           selected.set("");

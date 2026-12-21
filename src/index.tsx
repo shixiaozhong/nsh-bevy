@@ -34,7 +34,7 @@ type Node =
   | { type: "camera"; position: Vec3 }
   | { type: "light"; position: Vec3; illuminance: number }
   | { type: "group"; id: number; local: Local }
-  | { type: "model"; id: number; local: Local; source: { src: string; scene?: number } }
+  | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[] }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
 type Reader = () => Node;
@@ -113,7 +113,7 @@ function createOrbit(reset: () => number) {
     const delta = e.delta.y * (e.deltaMode === "lines" ? 0.06 : 0.002);
     write({ ...s, zoom: Math.min(6, Math.max(-6, s.zoom + delta)) });
   }
-  return { attach, view, move, wheel, clear };
+  return { attach, view, move, wheel, clear, reset: () => { clear(); write(initial()); } };
 }
 
 export interface PointerEvent3D {
@@ -226,18 +226,60 @@ function createPointer(canvas: Canvas3DProps) {
       nodes.delete(id);
     });
   }
-  return { attach, hover, click, picked, move, leave, down, press };
+  function models(events: ModelEvent[]) {
+    for (const e of events) {
+      const props = nodes.get(e.id)?.props as GLTFModelProps | undefined;
+      if (!props || props.src !== e.src || (props.scene ?? null) !== e.scene) continue;
+      if (e.error) props.onError?.(e.error);
+      else if (e.nodes) props.onLoad?.({ id: label(e.id), src: e.src, scene: e.scene ?? undefined, nodes: e.nodes });
+    }
+  }
+  function find(name: string) {
+    for (const id of nodes.keys()) if (label(id) === name) return id;
+    return 0; // Reserved for a missing target, so a typo never frames the entire scene.
+  }
+  return { attach, hover, click, picked, move, leave, down, press, models, find };
+}
+
+interface Focus { id?: number; node?: string; seq: number }
+type Command = { id?: string; node?: string } | null;
+const bindCamera = Symbol("bindCamera");
+
+export interface CameraController {
+  focus(id: string, nodeName?: string): void;
+  fit(): void;
+  reset(): void;
+  [bindCamera](apply: (command: Command) => void): void;
+}
+
+export function createCameraController(): CameraController {
+  let send: ((command: Command) => void) | undefined;
+  function run(command: Command) {
+    if (!send) throw new Error("相机控制器尚未绑定 Canvas3D");
+    send(command);
+  }
+  return {
+    [bindCamera](apply) {
+      if (send) throw new Error("相机控制器只能绑定一个画布");
+      send = apply;
+      cleanup(() => { send = undefined; });
+    },
+    focus: (id, node) => run({ id, node }),
+    fit: () => run({}),
+    reset: () => run(null),
+  };
 }
 
 const Surface = gpuView<
-  { scene: Node[]; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null },
-  { rendered: FrameInfo; fault: string; picked: Pick }
->("bevy.scene", { props: ["scene", "orbit", "speed", "reset", "hover", "click"], events: ["rendered", "fault", "picked"] });
+  { scene: Node[]; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
+  { rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
+>("bevy.scene", { props: ["scene", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["rendered", "fault", "picked", "models"] });
 
 export interface Canvas3DProps {
   children?: JSX.Element;
   class?: string;
   testID?: string;
+  camera?: CameraController;
   /** Radians per second around the world Y axis. Zero stops continuous rendering. */
   speed?: number;
   /** Change the counter to restore the camera and the initial orientation. */
@@ -251,6 +293,19 @@ export function Canvas3D(props: Canvas3DProps) {
   const readers = signal<Reader[]>([]);
   const orbit = createOrbit(() => props.reset ?? 0);
   const pointer = createPointer(props);
+  let seq = 0;
+  const framing = signal<{ reset: number; request: Focus } | null>(null);
+  props.camera?.[bindCamera]((command) => {
+    orbit.reset();
+    framing.set(command ? {
+      reset: props.reset ?? 0,
+      request: { seq: ++seq, node: command.node, id: command.id === undefined ? undefined : pointer.find(command.id) },
+    } : null);
+  });
+  function focus() {
+    const f = framing();
+    return f && f.reset === (props.reset ?? 0) ? f.request : null;
+  }
   let nextId = 0;
   const register: Register = (read, object) => {
     const id = ++nextId;
@@ -272,6 +327,8 @@ export function Canvas3D(props: Canvas3DProps) {
         orbit={orbit.view()}
         hover={pointer.hover()}
         click={pointer.click()}
+        focus={focus()}
+        onModels={pointer.models}
         onPicked={pointer.picked}
         onPressDown={pointer.down}
         onPress={pointer.press}
@@ -299,18 +356,77 @@ export function Group(props: ObjectProps & { children?: JSX.Element }) {
   return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
 }
 
+export interface ModelNodeInfo {
+  name: string;
+  parent: string | null;
+  meshCount: number;
+  position: Vec3;
+  rotation: Vec3;
+  scale: Vec3;
+}
+
+export interface ModelInfo {
+  id: string;
+  src: string;
+  scene?: number;
+  nodes: ModelNodeInfo[];
+}
+
+interface ModelEvent {
+  id: number;
+  src: string;
+  scene: number | null;
+  nodes?: ModelNodeInfo[];
+  error?: string;
+}
+
+export interface ModelNodeProps extends TransformProps {
+  name: string;
+  visible?: boolean;
+  highlighted?: boolean;
+  material?: StandardMaterialProps;
+  children?: JSX.Element;
+}
+
+type NodeOverride = Omit<ModelNodeProps, "children">;
+type PartReader = () => NodeOverride;
+const Parts = context<((read: PartReader) => void) | undefined>(undefined);
+
+export function ModelNode(props: ModelNodeProps) {
+  const register = Parts();
+  if (!register) throw new Error("ModelNode 必须位于 GLTFModel 内");
+  const material = useMaterial(props);
+  register(() => {
+    const s = props.scale;
+    const m = material();
+    return { name: props.name, visible: props.visible, highlighted: props.highlighted,
+      position: props.position, rotation: props.rotation, scale: typeof s === "number" ? [s, s, s] : s,
+      material: m ? paint(m) : undefined };
+  });
+  return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
+}
+
 export interface GLTFModelProps extends ObjectProps {
   /** A .gltf or .glb path relative to the host's assets folder. */
   src: string;
   /** Zero-based scene index. Defaults to the file's default scene or its first scene. */
   scene?: number;
+  children?: JSX.Element;
+  onLoad?: (model: ModelInfo) => void;
+  onError?: (message: string) => void;
 }
 
 export function GLTFModel(props: GLTFModelProps) {
+  const parts = signal<PartReader[]>([]);
+  function add(read: PartReader) {
+    parts.update((all) => [...all, read]);
+    cleanup(() => parts.update((all) => all.filter((p) => p !== read)));
+  }
   registerNode((id, parent) => ({
     type: "model", id, local: local(props, parent), source: { src: props.src, scene: props.scene },
+    nodes: parts().map((read) => read()),
   }), props);
-  return null;
+  return <Parts.Provider value={add}>{props.children}</Parts.Provider>;
 }
 
 export function Camera3D(props: { position: Vec3 }) {
@@ -343,29 +459,38 @@ const Material = context<((props: StandardMaterialProps) => void) | undefined>(u
 
 export function StandardMaterial(props: StandardMaterialProps) {
   const attach = Material();
-  if (!attach) throw new Error("StandardMaterial 必须位于 Box 或 Sphere 内");
+  if (!attach) throw new Error("StandardMaterial 必须位于 Box、Sphere 或 ModelNode 内");
   attach(props);
   return null;
 }
 
-function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
+function useMaterial(props: { material?: StandardMaterialProps }) {
   const child = signal<StandardMaterialProps | undefined>(undefined);
   function attach(material: StandardMaterialProps) {
     if (child() || props.material) throw new Error("每个几何体仅支持一个材质");
     child.set(material);
     cleanup(() => child.set(undefined));
   }
-  registerNode((id, parent) => {
-    const m = child() ?? props.material;
-    return { type: "solid", id, shape, local: local(props, parent), size: size(),
-      material: {
-        color: m?.color ?? props.color ?? "#FFFFFF", metalness: m?.metalness ?? 0,
-        roughness: m?.roughness ?? 0.55, opacity: m?.opacity ?? 1,
-        emissive: m ? m.emissive ?? "#000000" : undefined,
-      },
-    };
-  }, props);
-  return <Material.Provider value={attach}>{props.children}</Material.Provider>;
+  const read = () => child() ?? props.material;
+  read.attach = attach;
+  return read;
+}
+
+function paint(m?: StandardMaterialProps, color?: string) {
+  return {
+    color: m?.color ?? color ?? "#FFFFFF", metalness: m?.metalness ?? 0,
+    roughness: m?.roughness ?? 0.55, opacity: m?.opacity ?? 1,
+    emissive: m ? m.emissive ?? "#000000" : undefined,
+  };
+}
+
+function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
+  const material = useMaterial(props);
+  registerNode((id, parent) => ({
+    type: "solid", id, shape, local: local(props, parent), size: size(),
+    material: paint(material(), props.color),
+  }), props);
+  return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }
 
 export function Box(props: SolidProps & { size?: Vec3 }) {

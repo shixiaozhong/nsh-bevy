@@ -15,6 +15,7 @@ use bevy::{
 use nsh_core::JsonValue;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
+use crate::camera::{Focus, Framing};
 use crate::graph::{Graph, Orbit, SceneData, TARGET};
 use crate::picking::Request;
 
@@ -27,6 +28,8 @@ pub struct Scene {
     hover: Option<Request>,
     click: Option<Request>,
     orbit: Option<Orbit>,
+    focus: Option<Focus>,
+    framing: Option<Framing>,
     view_dirty: bool,
     view_error: Option<String>,
     loading: bool,
@@ -169,6 +172,20 @@ impl GpuRenderer for Scene {
                     self.click = request;
                 }
             }
+            "focus" => {
+                self.report = true;
+                self.view_error = None;
+                match serde_json::from_value::<Option<Focus>>(value.cloned().unwrap_or_default()) {
+                    Ok(focus) => {
+                        self.focus = focus;
+                        if self.focus.is_none() {
+                            self.framing = None;
+                            self.view_dirty = true;
+                        }
+                    }
+                    Err(e) => self.view_error = Some(format!("聚焦参数无效：{e}")),
+                }
+            }
             "orbit" => {
                 match serde_json::from_value::<Option<Orbit>>(value.cloned().unwrap_or_default()) {
                     Ok(orbit) => {
@@ -232,13 +249,20 @@ impl GpuRenderer for Scene {
         }
         if self.view_dirty {
             self.view_dirty = false;
-            self.view_error = graph.set_view(world, self.orbit.as_ref()).err();
+            self.view_error = graph
+                .set_view(world, self.orbit.as_ref(), self.framing)
+                .err();
             if self.view_error.is_some() {
                 self.report = true;
             }
         }
         if self.loading {
-            match graph.poll_models(world) {
+            let mut events = Vec::new();
+            let state = graph.poll_models(world, &mut events);
+            if !events.is_empty() {
+                frame.emit("models", events.into());
+            }
+            match state {
                 Ok(true) => {
                     self.loading = false;
                 }
@@ -269,7 +293,19 @@ impl GpuRenderer for Scene {
         }
         graph.rotate(world, self.angle);
         apps.update();
-        if !self.loading {
+        if !self.loading
+            && let Some(command) = self.focus.take()
+        {
+            match command.resolve(apps.main.world_mut(), graph.camera) {
+                Ok(framing) => {
+                    self.framing = Some(framing);
+                    self.view_dirty = true;
+                    self.settle_frames = self.settle_frames.max(2);
+                }
+                Err(e) => self.view_error = Some(e),
+            }
+        }
+        if !self.loading && !self.view_dirty {
             for (kind, input) in [("hover", self.hover.take()), ("click", self.click.take())] {
                 if let Some(request) = input {
                     let hit = graph.pick(apps.main.world_mut(), &request, frame.scale());

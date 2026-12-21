@@ -1,4 +1,4 @@
-//! Paint for TSX primitives. Imported glTF meshes retain their own materials.
+//! Paint for TSX primitives and optional per-instance glTF material overrides.
 use bevy::prelude::*;
 use serde::Deserialize;
 
