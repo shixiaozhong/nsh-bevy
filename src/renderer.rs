@@ -1,4 +1,5 @@
-use std::time::Duration;
+use crate::stats::Monitor;
+use std::time::{Duration, Instant};
 
 use bevy::{
     app::SubApps,
@@ -16,14 +17,17 @@ use nsh_core::JsonValue;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
 use crate::camera::{Focus, Framing};
-use crate::graph::{Graph, Orbit, SceneData, TARGET};
+use crate::graph::{Graph, Orbit, Snapshot, TARGET, Update};
 use crate::picking::Request;
 
 #[derive(Default)]
 pub struct Scene {
     apps: Option<SubApps>,
     graph: Option<Graph>,
-    pending: Option<SceneData>,
+    pending: Option<Update>,
+    snapshot: Snapshot,
+    builder: crate::bvh::Builder,
+    monitor: Monitor,
     invalid: Option<String>,
     hover: Option<Request>,
     click: Option<Request>,
@@ -145,8 +149,10 @@ impl GpuRenderer for Scene {
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
         match name {
             "scene" => {
-                match SceneData::parse(value.unwrap_or(&JsonValue::Null)) {
+                let start = Instant::now();
+                match self.snapshot.update(value.unwrap_or(&JsonValue::Null)) {
                     Ok(data) => {
+                        self.monitor.decode_ms = start.elapsed().as_secs_f64() * 1000.;
                         self.pending = Some(data);
                         self.invalid = None;
                     }
@@ -203,6 +209,7 @@ impl GpuRenderer for Scene {
                     }
                 }
             }
+            "profile" => self.monitor.configure(value),
             "speed" => {
                 self.speed = value
                     .and_then(JsonValue::as_f64)
@@ -221,7 +228,11 @@ impl GpuRenderer for Scene {
     fn animating(&self) -> bool {
         self.failure.is_none()
             && self.invalid.is_none()
-            && (self.loading || self.playing || self.speed != 0. || self.settle_frames > 0)
+            && ((self.view_error.is_none() && self.monitor.active())
+                || self.loading
+                || self.playing
+                || self.speed != 0.
+                || self.settle_frames > 0)
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
@@ -229,6 +240,7 @@ impl GpuRenderer for Scene {
             frame.emit("fault", message.clone().into());
             return;
         }
+        let started = Instant::now();
         let apps = self.apps.as_mut().expect("prepare initializes Bevy");
         let graph = self.graph.as_mut().expect("prepare initializes graph");
         let size = UVec2::new(frame.width(), frame.height());
@@ -243,8 +255,21 @@ impl GpuRenderer for Scene {
         }
         self.settle_frames = self.settle_frames.saturating_sub(1);
         let world = apps.main.world_mut();
-        if let Some(scene) = self.pending.take() {
-            graph.apply(world, scene);
+        if let Some(update) = self.pending.take() {
+            let start = Instant::now();
+            let previous = graph.count();
+            graph.apply(world, update.scene);
+            if update.interactive {
+                for batch in graph.batches.values() {
+                    batch.prewarm(&mut self.builder);
+                }
+            }
+            if graph.count() < previous {
+                self.settle_frames = self.settle_frames.max(5);
+            }
+            self.monitor
+                .synced(start, update.changed, update.positions, update.full);
+            frame.emit("synced", update.revision.into());
             self.view_dirty = true;
             self.loading = true;
         }
@@ -293,7 +318,9 @@ impl GpuRenderer for Scene {
             self.angle = (self.angle + dt * self.speed).rem_euclid(std::f32::consts::TAU);
         }
         graph.rotate(world, self.angle);
+        self.monitor.begin_gpu(frame);
         apps.update();
+        self.monitor.end_gpu(frame);
         self.playing = graph.playing(apps.main.world());
         if !self.loading
             && let Some(command) = self.focus.take()
@@ -310,13 +337,26 @@ impl GpuRenderer for Scene {
         if !self.loading && !self.view_dirty {
             for (kind, input) in [("hover", self.hover.take()), ("click", self.click.take())] {
                 if let Some(request) = input {
+                    let pick = Instant::now();
                     let hit = graph.pick(apps.main.world_mut(), &request, frame.scale());
+                    self.monitor.pick_us = Some(pick.elapsed().as_secs_f64() * 1e6);
                     frame.emit(
                         "picked",
                         serde_json::json!({"seq":request.seq,"kind":kind,"hit":hit}),
                     );
                 }
             }
+        }
+        if self.invalid.is_none()
+            && self.view_error.is_none()
+            && !apps.main.world().contains_resource::<Failure>()
+        {
+            let busy = self.loading || self.view_dirty || self.settle_frames > 0;
+            let idle = !busy && !self.playing && self.speed == 0.;
+            self.monitor
+                .finish(frame, apps.main.world(), graph, started, busy, idle);
+        } else {
+            self.monitor.stop();
         }
         if let Some(error) = apps.main.world().get_resource::<Failure>() {
             self.failure = Some(error.0.clone());

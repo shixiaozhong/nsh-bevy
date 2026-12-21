@@ -1,4 +1,4 @@
-import { cleanup, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
+import { cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
 
 export type Vec3 = readonly [number, number, number];
@@ -44,7 +44,46 @@ type Node =
   | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; size: Vec3; material: StandardMaterialProps }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
-type Reader = () => Node;
+type Reader = { key: number; read: () => Node };
+type Patch = { interactive: boolean; revision: number; base: number; changed: { key: number; node: unknown }[]; removed: number[] };
+type Profile = { live: boolean; always: boolean; run: number; frames?: number; warmup?: number };
+
+export interface Benchmark {
+  /** Change this positive integer for each run. */
+  run: number;
+  frames?: number;
+  warmup?: number;
+}
+
+export interface PerformanceStats {
+  /** Zero for a live report. */
+  run: number;
+  frames: number;
+  fps: number;
+  idle: boolean;
+  cpuMs: number;
+  /** Last 30 native render durations in chronological order. */
+  cpuSamplesMs: readonly number[];
+  p95Ms: number;
+  /** Latest non-blocking queue timestamp interval, including gaps between submissions. */
+  gpuSpanMs: number | null;
+  pickUs: number | null;
+  syncMs: number;
+  changedNodes: number;
+  positionsSent: number;
+  full: boolean;
+  width: number;
+  height: number;
+  adapter: string;
+  entities: number;
+  instances: number;
+  batches: number;
+  meshes: number;
+  materials: number;
+  images: number;
+  models: number;
+  clips: number;
+}
 type Register = (read: (id: number, parent?: number) => Node, props?: ObjectProps) => number;
 const Scene = context<Register | undefined>(undefined);
 const Parent = context<number | undefined>(undefined);
@@ -247,7 +286,8 @@ function createPointer(canvas: Canvas3DProps) {
     for (const id of nodes.keys()) if (label(id) === name) return id;
     return 0; // Reserved for a missing target, so a typo never frames the entire scene.
   }
-  return { attach, hover, click, picked, move, leave, down, press, models, find };
+  const interactive = () => !!(hoverListeners || clickListeners || canvas.onPointerMissed);
+  return { interactive, attach, hover, click, picked, move, leave, down, press, models, find };
 }
 
 interface Focus { id?: number; node?: string; seq: number }
@@ -281,9 +321,9 @@ export function createCameraController(): CameraController {
 }
 
 const Surface = gpuView<
-  { scene: Node[]; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
-  { rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
->("bevy.scene", { props: ["scene", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["rendered", "fault", "picked", "models"] });
+  { scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
+  { synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
+>("bevy.scene", { props: ["scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["synced", "stats", "rendered", "fault", "picked", "models"] });
 
 export interface Canvas3DProps {
   children?: JSX.Element;
@@ -294,6 +334,10 @@ export interface Canvas3DProps {
   speed?: number;
   /** Change the counter to restore the camera and the initial orientation. */
   reset?: number;
+  renderMode?: "demand" | "always";
+  benchmark?: Benchmark;
+  onStats?: (stats: PerformanceStats) => void;
+  onBenchmark?: (stats: PerformanceStats) => void;
   onRendered?: (frame: FrameInfo) => void;
   onPointerMissed?: () => void;
   onFault?: (message: string) => void;
@@ -301,8 +345,36 @@ export interface Canvas3DProps {
 
 export function Canvas3D(props: Canvas3DProps) {
   const readers = signal<Reader[]>([]);
-  const orbit = createOrbit(() => props.reset ?? 0);
   const pointer = createPointer(props);
+  let sent = new Map<number, Node>();
+  let revision = 0;
+  let acknowledged = 0;
+  const scene = computed((): Patch => {
+    // Native props may be coalesced. Only diff against a confirmed snapshot.
+    const base = acknowledged === revision ? revision : 0;
+    const next = new Map<number, Node>();
+    const changed: Patch["changed"] = [];
+    for (const { key, read } of readers()) {
+      const node = read();
+      next.set(key, node);
+      const old = base ? sent.get(key) : undefined;
+      if (node === old) continue;
+      if (node.type === "batch" && old?.type === "batch" && node.positions === old.positions) {
+        const { positions, ...rest } = node;
+        changed.push({ key, node: rest });
+      } else {
+        changed.push({ key, node });
+      }
+    }
+    const removed = base ? [...sent.keys()].filter(key => !next.has(key)) : [];
+    sent = next;
+    return { interactive: pointer.interactive(), revision: ++revision, base, changed, removed };
+  });
+  const profile = computed(() => ({
+    live: !!props.onStats, always: props.renderMode === "always",
+    run: props.benchmark?.run ?? 0, frames: props.benchmark?.frames, warmup: props.benchmark?.warmup,
+  }));
+  const orbit = createOrbit(() => props.reset ?? 0);
   let seq = 0;
   const framing = signal<{ reset: number; request: Focus } | null>(null);
   props.camera?.[bindCamera]((command) => {
@@ -321,7 +393,7 @@ export function Canvas3D(props: Canvas3DProps) {
     const id = ++nextId;
     const parent = Parent();
     if (object) pointer.attach(id, object, parent);
-    const reader = () => read(id, parent);
+    const reader = { key: id, read: computed(() => read(id, parent)) };
     readers.update((current) => [...current, reader]);
     cleanup(() => readers.update((current) => current.filter((r) => r !== reader)));
     return id;
@@ -333,7 +405,10 @@ export function Canvas3D(props: Canvas3DProps) {
       <Surface
         testID={props.testID}
         class={props.class ?? "flex-1"}
-        scene={readers().map((read) => read())}
+        scene={scene()}
+        profile={profile()}
+        onSynced={id => { acknowledged = id; }}
+        onStats={s => s.run ? props.onBenchmark?.(s) : props.onStats?.(s)}
         orbit={orbit.view()}
         hover={pointer.hover()}
         click={pointer.click()}

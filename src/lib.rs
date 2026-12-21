@@ -3,6 +3,7 @@ use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
 
 mod animation;
+mod bvh;
 mod camera;
 mod environment;
 mod graph;
@@ -12,6 +13,7 @@ mod model;
 mod nodes;
 mod picking;
 mod renderer;
+mod stats;
 
 #[native_module("nsh-bevy-native")]
 fn native(registry: &mut Registry) {

@@ -3,6 +3,7 @@ import { Window } from "nsh/desktop";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
 import { Field } from "./src/Field";
+import { Lab } from "./src/Lab";
 import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
@@ -17,6 +18,7 @@ function App() {
     <View class="flex-1">
       <If when={page() === "scene"}><Playground open={(name) => page.set(name)} /></If>
       <If when={page() === "viewer"}><Viewer close={home} /></If>
+      <If when={page() === "lab"}><Lab close={home} /></If>
       <If when={page() === "field"}><Field close={home} /></If>
       <If when={page() === "lighting"}><Lighting close={home} /></If>
     </View>
@@ -121,7 +123,10 @@ function Playground(props: { open: (name: string) => void }) {
         </View>
         <View class="gap-2">
           <Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} />
-          <Action label="重置场景" onPress={defaults} />
+          <View class="flex-row gap-2">
+            <View class="flex-1"><Action label="重置场景" onPress={defaults} /></View>
+            <View class="flex-1"><Action label="性能实验室" onPress={() => props.open("lab")} /></View>
+          </View>
         </View>
       </View>
     </View>

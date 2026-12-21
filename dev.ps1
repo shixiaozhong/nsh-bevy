@@ -1,4 +1,4 @@
-param([ValidateSet("run", "check", "test")][string] $Action = "run")
+param([ValidateSet("run", "check", "test", "bench")][string] $Action = "run")
 $ErrorActionPreference = "Stop"
 $settings = @{
     CARGO_TARGET_DIR = Join-Path $PSScriptRoot "target"
@@ -15,6 +15,11 @@ try {
     switch ($Action) {
         "run" { nsh run --target windows }
         "check" { nsh check }
+        "bench" {
+            cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") benchmark_picking -- --ignored --nocapture
+            if ($LASTEXITCODE -ne 0) { throw "Picking benchmark failed." }
+            nsh test Performance.test.tsx --target windows --headless
+        }
         "test" {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
@@ -24,6 +29,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Lighting tests failed." }
             nsh test Field.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Field tests failed." }
+            nsh test Performance.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Performance tests failed." }
             nsh test Render.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
             & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")

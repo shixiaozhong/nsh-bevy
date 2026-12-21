@@ -1,5 +1,6 @@
 //! Repeated meshes share their mesh and material handles for Bevy automatic batching.
 //! A batch is one TSX target. Stable indices retain their entities across edits.
+use crate::bvh::Index;
 use crate::{
     graph::{Local, Shape},
     material::Paint,
@@ -7,23 +8,39 @@ use crate::{
 };
 use bevy::prelude::*;
 use serde::Deserialize;
+use std::sync::{Arc, OnceLock};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
     pub id: u32,
     pub local: Local,
     pub shape: Shape,
-    pub positions: Vec<[f32; 3]>,
+    #[serde(default, deserialize_with = "positions")]
+    pub positions: Arc<[[f32; 3]]>,
     size: [f32; 3],
     material: Paint,
 }
 
+fn positions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Arc<[[f32; 3]]>, D::Error> {
+    Vec::<[f32; 3]>::deserialize(de).map(Into::into)
+}
+
 impl Batch {
-    pub fn validate(&self) -> Result<(), String> {
-        if !self.size.iter().all(|n| (0.001..=1000.).contains(n))
-            || self.positions.iter().flatten().any(|n| n.abs() > 10000.)
+    pub fn validate_positions(&self) -> Result<(), String> {
+        if self
+            .positions
+            .iter()
+            .flatten()
+            .any(|n| !n.is_finite() || n.abs() > 10000.)
         {
+            return Err("Instances 坐标超出范围".into());
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.size.iter().all(|n| (0.001..=1000.).contains(n)) {
             return Err("Instances 尺寸或位置超出范围".into());
         }
         self.material.validate()
@@ -42,6 +59,7 @@ pub struct Instances {
     material: Handle<StandardMaterial>,
     children: Vec<Entity>,
     spec: Batch,
+    index: Arc<OnceLock<Index>>,
 }
 
 impl Instances {
@@ -49,7 +67,36 @@ impl Instances {
         self.children.len()
     }
 
+    pub fn prewarm(&self, builder: &mut crate::bvh::Builder) {
+        builder.schedule(&self.spec.positions, self.spec.size, &self.index);
+    }
+
+    pub fn candidates(&self, world: &World, ray: Ray3d, out: &mut Vec<Entity>) {
+        if self.spec.material.opacity == 0. || self.children.is_empty() {
+            return;
+        }
+        let Some(pose) = world.get::<GlobalTransform>(self.root) else {
+            return;
+        };
+        let m = pose.affine();
+        if m.matrix3.determinant() == 0. {
+            return;
+        }
+        let inv = m.inverse();
+        let index = self
+            .index
+            .get_or_init(|| Index::build(&self.spec.positions, self.spec.size));
+        index.visit(
+            inv.transform_point3(ray.origin),
+            inv.transform_vector3(*ray.direction),
+            |i| out.push(self.children[i]),
+        );
+    }
+
     pub fn remove(self, world: &mut World) {
+        world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .remove(self.material.id());
         world.despawn(self.root);
     }
 
@@ -73,7 +120,8 @@ impl Instances {
                         .get_mut(&old.material)
                         .expect("instance material") = spec.material.build();
                 }
-                if spec.positions == old.spec.positions
+                if (Arc::ptr_eq(&spec.positions, &old.spec.positions)
+                    || spec.positions == old.spec.positions)
                     && spec.size == old.spec.size
                     && spec.shape == old.spec.shape
                 {
@@ -130,6 +178,7 @@ impl Instances {
             material,
             children,
             spec,
+            index: Arc::default(),
         }
     }
 }
@@ -158,10 +207,20 @@ mod tests {
         let keep = first.children[0];
         let removed = first.children[99];
         let handle = first.material.clone();
+        first
+            .index
+            .set(Index::build(&first.spec.positions, first.spec.size))
+            .ok()
+            .unwrap();
+        let mut tint = spec(100);
+        tint.material.color = "#bb0000".into();
+        let first = Instances::update(&mut world, Some(first), parent, &mesh, tint);
+        assert!(first.index.get().is_some());
         let mut next = spec(5);
-        next.positions[0][0] = 4.;
+        Arc::make_mut(&mut next.positions)[0][0] = 4.;
         next.material.color = "#990000".into();
         let second = Instances::update(&mut world, Some(first), parent, &mesh, next);
+        assert!(second.index.get().is_none());
         assert_eq!(keep, second.children[0]);
         assert_eq!(world.get::<Transform>(keep).unwrap().translation.x, 4.);
         assert_eq!(handle, second.material);
@@ -169,5 +228,10 @@ mod tests {
         assert!(world.get_entity(removed).is_err());
         second.remove(&mut world);
         assert!(world.get_entity(keep).is_err());
+        assert!(
+            !world
+                .resource::<Assets<StandardMaterial>>()
+                .contains(handle.id())
+        );
     }
 }

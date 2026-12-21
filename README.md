@@ -31,6 +31,12 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## 第八阶段 · 性能实验室
+
+在仓库根目录运行 `.\dev.ps1 run`，从场景控制进入“性能实验室”。选择 1 千、1 万或 5 万个实例，点击方块检查拾取，切换材质查看传输量，释放实例检查资源计数。默认按需绘制，支持持续刷新和预热 5 帧后的 30 帧测试。GPU 队列时间依赖设备时间戳能力。
+
+运行 `.\dev.ps1 bench` 可复现 CPU 射线对照测试和 Windows 实验室测试。常规回归使用 `.\dev.ps1 test`。两者都需要 Windows DX12。指标含义和复测方法见[性能接口](docs/api.md#性能监控和基准测试)。
+
 ## 第七阶段 · 本地接入与回归检查
 
 从包名 `nsh-bevy` 导入组件和类型。每个组件均提供同名的 Props 类型，例如 `InstancesProps`、`GLTFModelProps` 和 `SpotLightProps`。完整列表与使用约定见[公开接口](docs/api.md)。

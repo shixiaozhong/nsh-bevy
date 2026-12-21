@@ -103,7 +103,7 @@ pub struct Solid {
     material: Paint,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Node {
     Camera {
@@ -158,12 +158,102 @@ pub struct SceneData {
     batches: Vec<Batch>,
 }
 
+/// One acknowledged snapshot per canvas. Invalid patches cannot alter the baseline.
+/// The Arc-backed position data stays in place for material and parent edits.
+#[derive(Default)]
+pub struct Snapshot {
+    revision: u64,
+    nodes: BTreeMap<u32, Node>,
+}
+
+pub struct Update {
+    pub scene: SceneData,
+    pub revision: u64,
+    pub changed: usize,
+    pub positions: usize,
+    pub full: bool,
+    pub interactive: bool,
+}
+
+impl Snapshot {
+    pub fn update(&mut self, value: &serde_json::Value) -> Result<Update, String> {
+        let revision = value["revision"].as_u64().ok_or("缺少场景序号")?;
+        let base = value["base"].as_u64().ok_or("缺少基准序号")?;
+        if revision == 0 || (base != 0 && (base != self.revision || revision <= base)) {
+            return Err("场景增量基准过期".into());
+        }
+        let mut next = if base == 0 {
+            BTreeMap::new()
+        } else {
+            self.nodes.clone()
+        };
+        let removed = value["removed"].as_array().ok_or("缺少删除列表")?;
+        let changed = value["changed"].as_array().ok_or("缺少变更列表")?;
+        let mut seen = BTreeSet::new();
+        let mut positions = 0;
+        for key in removed {
+            let id = u32::deserialize(key).map_err(|_| "删除序号无效")?;
+            if !seen.insert(id) || next.remove(&id).is_none() {
+                return Err("删除的场景节点不存在".into());
+            }
+        }
+        for entry in changed {
+            let key = u32::deserialize(&entry["key"]).map_err(|_| "节点序号无效")?;
+            if key == 0 || !seen.insert(key) {
+                return Err("节点序号重复或无效".into());
+            }
+            let raw = &entry["node"];
+            let mut node = Node::deserialize(raw).map_err(|e| format!("场景格式错误：{e}"))?;
+            if let Node::Batch(b) = &mut node {
+                if raw.get("positions").is_none() {
+                    let Some(Node::Batch(old)) = next.get(&key) else {
+                        return Err("缺少实例坐标".into());
+                    };
+                    b.positions = old.positions.clone();
+                } else {
+                    positions += b.positions.len();
+                    b.validate_positions()?;
+                }
+            }
+            next.insert(key, node);
+        }
+        if next.len() > 1026 {
+            return Err("场景超过节点上限".into());
+        }
+        let scene = SceneData::validate(next.values().cloned())?;
+        self.nodes = next;
+        self.revision = revision;
+        Ok(Update {
+            scene,
+            revision,
+            changed: changed.len() + removed.len(),
+            positions,
+            full: base == 0,
+            interactive: value["interactive"] == true,
+        })
+    }
+}
+
 impl SceneData {
+    #[cfg(test)]
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
         let nodes = value.as_array().ok_or("场景必须是节点数组")?;
         if nodes.len() > 1026 {
             return Err("场景超过节点上限".into());
         }
+        let values = nodes
+            .iter()
+            .map(|v| Node::deserialize(v).map_err(|e| format!("场景格式错误：{e}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        for n in &values {
+            if let Node::Batch(b) = n {
+                b.validate_positions()?;
+            }
+        }
+        Self::validate(values)
+    }
+
+    fn validate(nodes: impl IntoIterator<Item = Node>) -> Result<Self, String> {
         let mut eye = None;
         let mut light = None;
         let mut decor = Vec::new();
@@ -174,8 +264,7 @@ impl SceneData {
         let mut groups = Vec::new();
         let mut depths = BTreeMap::new();
         let mut models = Vec::new();
-        for v in nodes {
-            let node = Node::deserialize(v).map_err(|e| format!("场景格式错误：{e}"))?;
+        for node in nodes {
             // The TSX registry inserts parents first. A single pass rejects missing
             // parents, cycles, non-group parents and excessive nesting.
             let spatial = match &node {
@@ -323,8 +412,9 @@ pub struct Graph {
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
     objects: BTreeMap<u32, Object>,
-    batches: BTreeMap<u32, Instances>,
+    pub(crate) batches: BTreeMap<u32, Instances>,
     rotation: f32,
+    sun: Option<(Vec3, f32, bool, Color)>,
 }
 
 impl Graph {
@@ -374,6 +464,7 @@ impl Graph {
             objects: BTreeMap::new(),
             batches: BTreeMap::new(),
             rotation: 0.,
+            sun: None,
             environment: Environment::default(),
         }
     }
@@ -439,25 +530,33 @@ impl Graph {
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
         self.eye = scene.eye;
         self.environment.apply(world, scene.decor);
-        world.entity_mut(self.light).insert((
-            Transform::from_translation(scene.sun).looking_at(Vec3::ZERO, Vec3::Y),
-            DirectionalLight {
-                illuminance: scene.illuminance,
-                color: scene.color,
-                shadow_maps_enabled: scene.shadows,
-                ..default()
-            },
-        ));
+        let sun = (scene.sun, scene.illuminance, scene.shadows, scene.color);
+        if self.sun != Some(sun) {
+            self.sun = Some(sun);
+            world.entity_mut(self.light).insert((
+                Transform::from_translation(scene.sun).looking_at(Vec3::ZERO, Vec3::Y),
+                DirectionalLight {
+                    illuminance: scene.illuminance,
+                    color: scene.color,
+                    shadow_maps_enabled: scene.shadows,
+                    ..default()
+                },
+            ));
+        }
         let mut old_groups = std::mem::take(&mut self.groups);
         for (id, local) in scene.groups {
             let entity = old_groups
                 .remove(&id)
                 .unwrap_or_else(|| world.spawn(Visibility::default()).id());
-            world.entity_mut(entity).insert((
-                Target(id),
-                local.transform(Vec3::ONE),
-                ChildOf(local.parent(self)),
-            ));
+            let transform = local.transform(Vec3::ONE);
+            let parent = local.parent(self);
+            if world.get::<Transform>(entity) != Some(&transform)
+                || world.get::<ChildOf>(entity).map(ChildOf::parent) != Some(parent)
+            {
+                world
+                    .entity_mut(entity)
+                    .insert((Target(id), transform, ChildOf(parent)));
+            }
             self.groups.insert(id, entity);
         }
         let mut old_models = std::mem::take(&mut self.models);
@@ -473,9 +572,13 @@ impl Graph {
             let parent = local.parent(self);
             let mut model = match old_models.remove(&id) {
                 Some(old) if old.source == source => {
-                    world
-                        .entity_mut(old.entity)
-                        .insert((transform, ChildOf(parent)));
+                    if world.get::<Transform>(old.entity) != Some(&transform)
+                        || world.get::<ChildOf>(old.entity).map(ChildOf::parent) != Some(parent)
+                    {
+                        world
+                            .entity_mut(old.entity)
+                            .insert((transform, ChildOf(parent)));
+                    }
                     old
                 }
                 old => {
@@ -486,7 +589,9 @@ impl Graph {
                 }
             };
             model.configure(nodes, animation);
-            world.entity_mut(model.entity).insert(Target(id));
+            if world.get::<Target>(model.entity).is_none() {
+                world.entity_mut(model.entity).insert(Target(id));
+            }
             self.models.insert(id, model);
         }
         for old in old_models.into_values() {
@@ -522,11 +627,16 @@ impl Graph {
                         *materials.get_mut(&old.material).expect("live material") =
                             spec.material.build();
                     }
-                    world.entity_mut(old.entity).insert((
-                        Mesh3d(mesh.clone()),
-                        transform,
-                        ChildOf(parent),
-                    ));
+                    if old.spec.local != spec.local
+                        || old.spec.size != spec.size
+                        || old.spec.shape != spec.shape
+                    {
+                        world.entity_mut(old.entity).insert((
+                            Mesh3d(mesh.clone()),
+                            transform,
+                            ChildOf(parent),
+                        ));
+                    }
                     old.spec = spec;
                 }
                 old
@@ -553,6 +663,9 @@ impl Graph {
         }
         for object in previous.into_values() {
             world.despawn(object.entity);
+            world
+                .resource_mut::<Assets<StandardMaterial>>()
+                .remove(object.material.id());
         }
         // Removing a group recursively removes its remaining descendants.
         for entity in old_groups.into_values() {
@@ -680,5 +793,32 @@ mod tests {
         assert!(view.translation.normalize().dot(*view.forward()) < -0.999);
         orbit.min_distance = 25.;
         assert!(orbit.pose(eye).is_err());
+    }
+
+    #[test]
+    fn patches_share_data_and_reject_stale_or_invalid_edits_atomically() {
+        let mut snapshot = Snapshot::default();
+        let mut batch = solid(1);
+        batch["type"] = json!("batch");
+        batch["positions"] = json!([[0, 1, 2], [3, 4, 5]]);
+        let patch = |base, revision, node: &serde_json::Value| json!({"base":base,"revision":revision,"removed":[],"changed":[{"key":1,"node":node}]});
+        let first = snapshot.update(&patch(0, 1, &batch)).unwrap();
+        assert_eq!(first.positions, 2);
+        batch.as_object_mut().unwrap().remove("positions");
+        batch["material"]["color"] = json!("#ff0000");
+        let second = snapshot.update(&patch(1, 2, &batch)).unwrap();
+        assert_eq!(second.positions, 0);
+        assert!(std::sync::Arc::ptr_eq(
+            &first.scene.batches[0].positions,
+            &second.scene.batches[0].positions
+        ));
+        assert!(snapshot.update(&patch(1, 3, &batch)).is_err());
+        batch["size"] = json!([0, 1, 1]);
+        assert!(snapshot.update(&patch(2, 3, &batch)).is_err());
+        let empty = snapshot
+            .update(&json!({"base":2,"revision":4,"removed":[1],"changed":[]}))
+            .unwrap();
+        assert!(empty.scene.batches.is_empty());
+        assert!(snapshot.update(&patch(0, 5, &batch)).is_err());
     }
 }

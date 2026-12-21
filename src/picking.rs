@@ -35,7 +35,7 @@ impl Graph {
         }
         let logical = pixel * camera.logical_viewport_size()? / viewport;
         let ray = camera.viewport_to_world(pose, logical).ok()?;
-        let mut hit = cast(world, ray)?;
+        let mut hit = self.cast_indexed(world, ray)?.0;
         hit.distance = eye.distance(hit.position.into());
         Some(hit)
     }
@@ -57,19 +57,50 @@ fn owner(world: &World, entity: Entity) -> Option<(u32, Option<String>)> {
     }
 }
 
+impl Graph {
+    fn cast_indexed(&self, world: &mut World, ray: Ray3d) -> Option<(Hit, usize)> {
+        let mut candidates = Vec::new();
+        for batch in self.batches.values() {
+            batch.candidates(world, ray, &mut candidates);
+        }
+        let hit =
+            cast_filtered::<Without<crate::instances::InstanceIndex>>(world, ray, &candidates)?;
+        Some((hit, candidates.len()))
+    }
+}
+#[cfg(test)]
 fn cast(world: &mut World, ray: Ray3d) -> Option<Hit> {
-    let mut query = world.query::<(
+    cast_filtered::<()>(world, ray, &[])
+}
+
+fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
+    world: &mut World,
+    ray: Ray3d,
+    candidates: &[Entity],
+) -> Option<Hit> {
+    let mut query = world.query_filtered::<(
         Entity,
         &Mesh3d,
         &GlobalTransform,
         Option<&Aabb>,
         Option<&InheritedVisibility>,
         Option<&MeshMaterial3d<StandardMaterial>>,
-    )>();
+    ), F>();
     let meshes = world.resource::<Assets<Mesh>>();
     let mut closest = f32::INFINITY;
     let mut result = None;
-    for (entity, handle, pose, bounds, visible, material) in query.iter(world) {
+    for (entity, handle, pose, bounds, visible, material) in
+        query.iter(world).chain(candidates.iter().filter_map(|&e| {
+            Some((
+                e,
+                world.get::<Mesh3d>(e)?,
+                world.get::<GlobalTransform>(e)?,
+                world.get::<Aabb>(e),
+                world.get::<InheritedVisibility>(e),
+                world.get::<MeshMaterial3d<StandardMaterial>>(e),
+            ))
+        }))
+    {
         if visible.is_some_and(|v| !v.get()) {
             continue;
         }
@@ -116,7 +147,7 @@ fn cast(world: &mut World, ray: Ray3d) -> Option<Hit> {
     result
 }
 
-fn overlaps(o: Vec3, d: Vec3, b: &Aabb, mut far: f32) -> bool {
+pub(crate) fn overlaps(o: Vec3, d: Vec3, b: &Aabb, mut far: f32) -> bool {
     let mut near = 0f32;
     for i in 0..3 {
         let (lo, hi) = (b.min()[i] - o[i], b.max()[i] - o[i]);
@@ -220,5 +251,96 @@ mod tests {
         let sphere = Mesh::from(Sphere::new(1.));
         assert!(nearest(&sphere, Vec3::new(0.9, 0.9, 3.), Vec3::NEG_Z, 10.).is_none());
         assert!(nearest(&sphere, Vec3::Z * 3., Vec3::NEG_Z, 10.).is_some());
+    }
+
+    fn field(count: usize) -> (World, Graph) {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let mut graph = Graph::new(&mut world);
+        let positions: Vec<_> = (0..count)
+            .map(|i| [(i % 100) as f32, 0., (i / 100) as f32])
+            .collect();
+        let scene=crate::graph::SceneData::parse(&serde_json::json!([{
+            "type":"batch","id":1,"local":{},"shape":"box","positions":positions,
+            "size":[0.8,0.8,0.8],"material":{"color":"#00ACDE","roughness":0.5,"opacity":1,"metalness":0}
+        }])).unwrap();
+        graph.apply(&mut world, scene);
+        let mut q = world.query::<(Entity, &Transform, Option<&Mesh3d>)>();
+        let entities: Vec<_> = q
+            .iter(&world)
+            .map(|(e, t, m)| (e, *t, m.is_some()))
+            .collect();
+        for (e, t, mesh) in entities {
+            world
+                .entity_mut(e)
+                .insert((GlobalTransform::from(t), InheritedVisibility::VISIBLE));
+            if mesh {
+                world
+                    .entity_mut(e)
+                    .insert(Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5)));
+            }
+        }
+        (world, graph)
+    }
+
+    #[test]
+    #[ignore = "repeatable CPU ray benchmark, run with --ignored --nocapture"]
+    fn benchmark_picking() {
+        use std::time::Instant;
+        for n in [1000, 10000, 50000] {
+            let (mut world, graph) = field(n);
+            let mut samples = Vec::new();
+            let mut fast = Vec::new();
+            let mut cold = 0.;
+            for i in 0..41 {
+                let index = i * 7919 % n;
+                let x = (index % 100) as f32;
+                let z = (index / 100) as f32;
+                let ray = Ray3d::new(Vec3::new(x, 2., z), Dir3::NEG_Y);
+                let start = Instant::now();
+                let hit = cast(&mut world, ray).unwrap();
+                let micros = start.elapsed().as_secs_f64() * 1e6;
+                assert_eq!(hit.instance_index, Some(index));
+                let start = Instant::now();
+                let (indexed, visited) = graph.cast_indexed(&mut world, ray).unwrap();
+                let elapsed = start.elapsed().as_secs_f64() * 1e6;
+                assert_eq!(indexed.instance_index, hit.instance_index);
+                assert!(visited < 64);
+                if i > 0 {
+                    samples.push(micros);
+                    fast.push(elapsed);
+                } else {
+                    cold = elapsed;
+                }
+            }
+            samples.sort_by(f64::total_cmp);
+            fast.sort_by(f64::total_cmp);
+            println!(
+                "instances={n} linear_us={:.2} linear_p95={:.2} cold_us={cold:.2} indexed_us={:.2} indexed_p95={:.2}",
+                samples[19], samples[37], fast[19], fast[37]
+            );
+        }
+    }
+
+    #[test]
+    fn indexed_pick_matches_linear_under_rotation_and_nonuniform_scale() {
+        let (mut world, graph) = field(1500);
+        let tr = Transform::from_xyz(5., 3., -4.)
+            .with_scale(Vec3::new(0.4, 2., 1.3))
+            .with_rotation(Quat::from_rotation_y(0.7));
+        let mut q = world.query::<(&Transform, &mut GlobalTransform)>();
+        for (t, mut g) in q.iter_mut(&mut world) {
+            *g = GlobalTransform::from(tr).mul_transform(*t);
+        }
+        for j in 0..41 {
+            let eye = tr.transform_point(Vec3::new(j as f32 * 2.45, 3., j as f32 * 0.38));
+            let ray = Ray3d::new(eye, Dir3::NEG_Y);
+            let fast = graph
+                .cast_indexed(&mut world, ray)
+                .map(|(h, _)| h.instance_index);
+            let slow = cast(&mut world, ray).map(|h| h.instance_index);
+            assert_eq!(fast, slow);
+        }
     }
 }
