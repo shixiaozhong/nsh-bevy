@@ -18,6 +18,7 @@ pub struct Request {
 pub struct Hit {
     id: u32,
     node_name: Option<String>,
+    instance_index: Option<usize>,
     position: [f32; 3],
     distance: f32,
 }
@@ -105,6 +106,9 @@ fn cast(world: &mut World, ray: Ray3d) -> Option<Hit> {
         result = Some(Hit {
             id,
             node_name,
+            instance_index: world
+                .get::<crate::instances::InstanceIndex>(entity)
+                .map(|i| i.0),
             position: (ray.origin + *ray.direction * t).to_array(),
             distance: t,
         });

@@ -23,6 +23,14 @@ Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ
 
 `onRendered({ width, height, backend, count })` 表示 Bevy 已处理新场景或尺寸，不能用作 GPU 完成栅栏。无效数据由 `onFault(message)` 返回，保留上次有效场景。修复数据后可以继续渲染。设备初始化或渲染器失败则需要重新挂载画布。
 
+## 第六阶段 · 批量实例与更新成本
+
+`Instances` 可放在 Group 内，支持相同的变换、颜色、材质与对象回调。positions 以局部空间三元组数组声明，可为空，整个画布最多 50000 个批量实例。shape 取 box（默认）或 sphere，size 默认 [1,1,1]，球体按三轴直径缩放。位置或材质改变时传入新的响应式值。批量对象按数组下标复用实体，重新排序会改变下标对应的业务对象。
+
+一个批次使用一个 TSX 逻辑节点、一个父实体、一份材质和共享单位网格。每个位置对应一个可拾取的 Bevy 子实体，材质相同的静态网格由 Bevy 自动合批。每批一次绘制并无保证。改变共同变换只修改父级，改变颜色复用材质句柄，成员增减保留相同前缀。静止画布不重复写入相同的旋转变换。场景属性更新仍需传送完整快照，建议将位置数组保存在信号或模块常量中，避免每帧从 JS 重建。
+
+点击或移动回调的 instanceIndex 是命中成员下标，enter / leave 沿批次边界触发。相机按 id 聚焦整个批次。FrameInfo.count 包括单独几何体、glTF 实例和所有批量成员。instanceCount 只计批量成员，batchCount 为 Instances 节点数，两者都不是 GPU 绘制次数。普通几何体和 glTF 使用原有 API。
+
 ## 第五阶段 · 动画、灯光和辅助几何
 
 `ModelInfo.animations` 按文件顺序列出片段名。未命名片段使用 Animation 加索引，重名时可直接用零基索引。将 `animation={{ clip, playing, loop, speed, restart }}` 传给 GLTFModel。只有 clip 必填。playing、loop 默认 true，speed 默认 1，允许 0.01 到 16。改变非负整数 restart 从头播放。暂停保留当前时间，删除 animation 恢复基础姿态。每个实例绑定自己的 Bevy AnimationPlayer，播放时请求连续帧，暂停或单次结束后可停帧。动画轨道控制的变换通道不宜同时由 ModelNode 改写。当前验证样本覆盖刚体位移，未验证蒙皮或形变动画的拾取。
@@ -71,7 +79,7 @@ Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ
 ## 视角与异步资源
 
 - 鼠标拖动和滚轮通过独立的 orbit 属性发送视角增量，Rust 根据初始相机与目标的距离计算观察变换。俯仰角限制在 ±1.56 弧度。相机操作不重建场景或重复发送节点列表。
-- 模型的 src 和 scene 不变时复用 glTF 句柄和实例，更新外层变换即可。Bevy 使用工作目录下的 assets，禁用文件内相机、灯光，依赖加载完成后挂载 WorldAssetRoot。加载期间保持帧调度，直到 WorldInstance 就绪并补绘完毕，再通知 onRendered。count 统计 Box、Sphere 和 GLTFModel 各一个，组与 glTF 内部网格不计入。
+- 模型的 src 和 scene 不变时复用 glTF 句柄和实例，更新外层变换即可。Bevy 使用工作目录下的 assets，禁用文件内相机、灯光，依赖加载完成后挂载 WorldAssetRoot。加载期间保持帧调度，直到 WorldInstance 就绪并补绘完毕，再通知 onRendered。count 统计 Box、Sphere 和 GLTFModel 各一个，并加上批量成员数，组与 glTF 内部网格不计入。
 - 仅加载受信任的本地资源，文件名使用 / 分隔。路径检查拒绝绝对路径、父目录和片段标识。异步文件错误发生在新场景应用之后，已切换的节点不会回滚。可切换为有效 src 或卸载失败节点来恢复。应用打包时应另外部署这些文件。
 
 ## 兼容性

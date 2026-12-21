@@ -5,8 +5,10 @@ export type Vec3 = readonly [number, number, number];
 export interface FrameInfo {
   width: number;
   height: number;
-  /** Number of primitives and GLTFModel instances, excluding groups. */
+  /** Number of primitives, individual batch members and glTF instances. */
   count: number;
+  instanceCount: number;
+  batchCount: number;
   backend: string;
 }
 
@@ -36,6 +38,7 @@ type Node =
   | { type: "decor"; spec: Record<string, unknown> }
   | { type: "group"; id: number; local: Local }
   | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[]; animation?: AnimationProps }
+  | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; size: Vec3; material: StandardMaterialProps }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
 type Reader = () => Node;
@@ -122,6 +125,7 @@ export interface PointerEvent3D {
   id: string;
   currentTargetId: string;
   nodeName?: string;
+  instanceIndex?: number;
   position: Vec3;
   /** World-space distance from the camera. */
   distance: number;
@@ -138,7 +142,7 @@ export interface ObjectProps extends TransformProps {
 }
 
 interface Request { seq: number; x: number; y: number }
-interface Hit { id: number; nodeName: string | null; position: Vec3; distance: number }
+interface Hit { id: number; instanceIndex: number | null; nodeName: string | null; position: Vec3; distance: number }
 interface Pick { seq: number; kind: "hover" | "click"; hit: Hit | null }
 
 function createPointer(canvas: Canvas3DProps) {
@@ -165,7 +169,7 @@ function createPointer(canvas: Canvas3DProps) {
     const id = label(hit.id);
     for (const current of ids) {
       nodes.get(current)?.props[key]?.({
-        id, currentTargetId: label(current), nodeName: hit.nodeName ?? undefined,
+        id, currentTargetId: label(current), nodeName: hit.nodeName ?? undefined, instanceIndex: hit.instanceIndex ?? undefined,
         position: hit.position, distance: hit.distance, stopPropagation() { stopped = true; },
       });
       if (stopped) break;
@@ -551,6 +555,22 @@ function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
   registerNode((id, parent) => ({
     type: "solid", id, shape, local: local(props, parent), size: size(),
     material: paint(material(), props.color),
+  }), props);
+  return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
+}
+
+export interface InstancesProps extends SolidProps {
+  positions: readonly Vec3[];
+  shape?: "box" | "sphere";
+  /** Per-instance side lengths, or diameters for a sphere. */
+  size?: Vec3;
+}
+
+export function Instances(props: InstancesProps) {
+  const material = useMaterial(props);
+  registerNode((id, parent) => ({
+    type: "batch", id, local: local(props, parent), shape: props.shape ?? "box",
+    positions: props.positions, size: props.size ?? [1, 1, 1], material: paint(material(), props.color),
   }), props);
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }

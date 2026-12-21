@@ -2,6 +2,7 @@ import { batch, mount, reduceMotion, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
+import { Field } from "./src/Field";
 import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
@@ -16,6 +17,7 @@ function App() {
     <View class="flex-1">
       <If when={page() === "scene"}><Playground open={(name) => page.set(name)} /></If>
       <If when={page() === "viewer"}><Viewer close={home} /></If>
+      <If when={page() === "field"}><Field close={home} /></If>
       <If when={page() === "lighting"}><Lighting close={home} /></If>
     </View>
   );
@@ -114,6 +116,7 @@ function Playground(props: { open: (name: string) => void }) {
         </If>
         <View class="flex-1" />
         <View class="flex-row gap-2">
+          <View class="flex-1"><Action label="批量场景" onPress={() => props.open("field")} /></View>
           <View class="flex-1"><Action label="灯光与动画" onPress={() => props.open("lighting")} /></View>
         </View>
         <View class="gap-2">

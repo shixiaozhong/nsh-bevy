@@ -31,6 +31,26 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## 第六阶段 · 批量场景
+
+“批量场景”提供 256、2500 和 10000 个方块。相同几何体和材质使用一个 Instances 节点，传入本地坐标数组。下标从零开始。
+
+```tsx
+import { Canvas3D, Instances, type Vec3 } from "nsh-bevy";
+
+const samples: Vec3[] = Array.from({ length: 10000 }, (_, i) =>
+  [(i % 100 - 50) * 0.06, 0, (Math.floor(i / 100) - 50) * 0.06]);
+
+export function ArrayScene() {
+  return (
+    <Canvas3D onRendered={f => console.log(f.instanceCount, f.batchCount)}>
+      <Instances id="sensors" positions={samples} size={[0.05, 0.05, 0.05]}
+        color="#39BDFF" onClick={e => console.log(e.id, e.instanceIndex)} />
+    </Canvas3D>
+  );
+}
+```
+
 ## 第五阶段 · 灯光与动画
 
 从示例的“灯光与动画”进入泵组拆装实验。切换主光源、阴影和参考线，播放、暂停或回到首帧。动画数据位于示例的 `assets/pump.glb` 内，与画布旋转速度独立。

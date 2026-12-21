@@ -6,6 +6,7 @@ mod animation;
 mod camera;
 mod environment;
 mod graph;
+mod instances;
 mod material;
 mod model;
 mod nodes;

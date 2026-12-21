@@ -335,6 +335,7 @@ impl GpuRenderer for Scene {
                     "rendered",
                     serde_json::json!({
                         "width":size.x, "height":size.y, "count":graph.count(),
+                        "instanceCount":graph.instance_count(), "batchCount":graph.batch_count(),
                         "backend":format!("{:?}",frame.device().adapter_info().backend)
                     }),
                 );

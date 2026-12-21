@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::animation::Playback;
 use crate::camera::Framing;
 use crate::environment::{self, Decoration, Environment};
+use crate::instances::{Batch, Instances};
 use crate::model::{Model, Source};
 use crate::nodes::{self, Override};
 use crate::{material::Paint, picking::Target};
@@ -20,7 +21,7 @@ fn unit() -> [f32; 3] {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Local {
+pub(crate) struct Local {
     parent: Option<u32>,
     #[serde(default)]
     position: [f32; 3],
@@ -31,7 +32,7 @@ struct Local {
 }
 
 impl Local {
-    fn transform(&self, size: Vec3) -> Transform {
+    pub(crate) fn transform(&self, size: Vec3) -> Transform {
         let [x, y, z] = self.rotation;
         Transform {
             translation: self.position.into(),
@@ -132,6 +133,7 @@ enum Node {
         animation: Option<Playback>,
     },
     Solid(Solid),
+    Batch(Batch),
 }
 
 #[derive(Debug)]
@@ -153,6 +155,7 @@ pub struct SceneData {
     color: Color,
     decor: Vec<Decoration>,
     solids: Vec<Solid>,
+    batches: Vec<Batch>,
 }
 
 impl SceneData {
@@ -166,6 +169,8 @@ impl SceneData {
         let mut decor = Vec::new();
         let mut ids = BTreeSet::new();
         let mut solids = Vec::new();
+        let mut batches = Vec::new();
+        let mut instance_count = 0;
         let mut groups = Vec::new();
         let mut depths = BTreeMap::new();
         let mut models = Vec::new();
@@ -174,6 +179,7 @@ impl SceneData {
             // The TSX registry inserts parents first. A single pass rejects missing
             // parents, cycles, non-group parents and excessive nesting.
             let spatial = match &node {
+                Node::Batch(b) => Some((b.id, &b.local)),
                 Node::Solid(s) => Some((s.id, &s.local)),
                 Node::Group { id, local } | Node::Model { id, local, .. } => Some((*id, local)),
                 _ => None,
@@ -253,6 +259,14 @@ impl SceneData {
                         animation,
                     });
                 }
+                Node::Batch(batch) => {
+                    batch.validate()?;
+                    instance_count += batch.positions.len();
+                    if instance_count > 50000 {
+                        return Err("每个画布最多 50000 个批量实例".into());
+                    }
+                    batches.push(batch);
+                }
                 Node::Solid(solid) => {
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
                         return Err("模型位置或尺寸超出范围".into());
@@ -276,6 +290,7 @@ impl SceneData {
             decor,
             illuminance,
             solids,
+            batches,
             groups,
             models,
         })
@@ -308,6 +323,8 @@ pub struct Graph {
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
     objects: BTreeMap<u32, Object>,
+    batches: BTreeMap<u32, Instances>,
+    rotation: f32,
 }
 
 impl Graph {
@@ -316,7 +333,14 @@ impl Graph {
     }
 
     pub fn count(&self) -> usize {
-        self.objects.len() + self.models.len()
+        self.objects.len() + self.models.len() + self.instance_count()
+    }
+
+    pub fn instance_count(&self) -> usize {
+        self.batches.values().map(Instances::len).sum()
+    }
+    pub fn batch_count(&self) -> usize {
+        self.batches.len()
     }
 
     pub fn new(world: &mut World) -> Self {
@@ -348,6 +372,8 @@ impl Graph {
             cube,
             ball,
             objects: BTreeMap::new(),
+            batches: BTreeMap::new(),
+            rotation: 0.,
             environment: Environment::default(),
         }
     }
@@ -400,7 +426,11 @@ impl Graph {
         Ok(())
     }
 
-    pub fn rotate(&self, world: &mut World, angle: f32) {
+    pub fn rotate(&mut self, world: &mut World, angle: f32) {
+        if self.rotation == angle {
+            return;
+        }
+        self.rotation = angle;
         world
             .entity_mut(self.root)
             .insert(Transform::from_rotation(Quat::from_rotation_y(angle)));
@@ -461,6 +491,20 @@ impl Graph {
         }
         for old in old_models.into_values() {
             world.despawn(old.entity);
+        }
+        let mut prior = std::mem::take(&mut self.batches);
+        for batch in scene.batches {
+            let id = batch.id;
+            let mesh = match batch.shape {
+                Shape::Box => &self.cube,
+                Shape::Sphere => &self.ball,
+            };
+            let parent = batch.local.parent(self);
+            let instances = Instances::update(world, prior.remove(&id), parent, mesh, batch);
+            self.batches.insert(id, instances);
+        }
+        for removed in prior.into_values() {
+            removed.remove(world);
         }
         let mut previous = std::mem::take(&mut self.objects);
         for spec in scene.solids {
