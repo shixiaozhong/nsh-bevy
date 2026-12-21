@@ -2,12 +2,15 @@ import { cleanup, context, gpuView, signal, type JSX, type MouseEvent, type Pres
 import "nsh-bevy-native";
 
 export type Vec3 = readonly [number, number, number];
+/** Last submitted scene snapshot. This event is not a GPU completion fence. */
 export interface FrameInfo {
   width: number;
   height: number;
   /** Number of primitives, individual batch members and glTF instances. */
   count: number;
+  /** Number of members across all Instances nodes. */
   instanceCount: number;
+  /** Number of logical Instances nodes, independent of draw calls. */
   batchCount: number;
   backend: string;
 }
@@ -125,6 +128,7 @@ export interface PointerEvent3D {
   id: string;
   currentTargetId: string;
   nodeName?: string;
+  /** Array index of the hit Instances member. */
   instanceIndex?: number;
   position: Vec3;
   /** World-space distance from the camera. */
@@ -250,6 +254,7 @@ interface Focus { id?: number; node?: string; seq: number }
 type Command = { id?: string; node?: string } | null;
 const bindCamera = Symbol("bindCamera");
 
+/** Create once per mounted Canvas3D with createCameraController(). */
 export interface CameraController {
   focus(id: string, nodeName?: string): void;
   fit(): void;
@@ -356,7 +361,9 @@ function registerNode(read: Parameters<Register>[0], props?: ObjectProps) {
   return register(read, props);
 }
 
-export function Group(props: ObjectProps & { children?: JSX.Element }) {
+export interface GroupProps extends ObjectProps { children?: JSX.Element }
+
+export function Group(props: GroupProps) {
   const id = registerNode((id, parent) => ({ type: "group", id, local: local(props, parent) }), props);
   return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
 }
@@ -375,6 +382,7 @@ export interface ModelInfo {
   src: string;
   scene?: number;
   nodes: ModelNodeInfo[];
+  /** Embedded clip names ordered by glTF animation index. */
   animations: string[];
 }
 
@@ -451,12 +459,16 @@ export function GLTFModel(props: GLTFModelProps) {
   return <Parts.Provider value={add}>{props.children}</Parts.Provider>;
 }
 
-export function Camera3D(props: { position: Vec3 }) {
+export interface Camera3DProps { position: Vec3 }
+
+export function Camera3D(props: Camera3DProps) {
   registerNode(() => ({ type: "camera", position: props.position }));
   return null;
 }
 
-export function DirectionalLight(props: { position: Vec3; illuminance?: number; color?: string; shadows?: boolean }) {
+export interface DirectionalLightProps { position: Vec3; illuminance?: number; color?: string; shadows?: boolean }
+
+export function DirectionalLight(props: DirectionalLightProps) {
   registerNode(() => ({
     type: "light", position: props.position, illuminance: props.illuminance ?? 3100,
     color: props.color, shadows: props.shadows ?? false,
@@ -469,7 +481,9 @@ function decoration(read: () => Record<string, unknown>) {
   return null;
 }
 
-export function AmbientLight(props: { color?: string; brightness?: number }) {
+export interface AmbientLightProps { color?: string; brightness?: number }
+
+export function AmbientLight(props: AmbientLightProps) {
   return decoration(() => ({ kind: "ambient", color: props.color ?? "#FFFFFF", brightness: props.brightness ?? 80 }));
 }
 
@@ -490,20 +504,28 @@ export function PointLight(props: PointLightProps) {
   return decoration(() => ({ kind: "point", ...light(props) }));
 }
 
-export function SpotLight(props: PointLightProps & { target?: Vec3; angle?: number }) {
+export interface SpotLightProps extends PointLightProps { target?: Vec3; angle?: number }
+
+export function SpotLight(props: SpotLightProps) {
   return decoration(() => ({ kind: "spot", ...light(props), target: props.target ?? [0, 0, 0], angle: props.angle ?? 0.6 }));
 }
 
-export function Ground(props: { size?: number; y?: number; color?: string }) {
+export interface GroundProps { size?: number; y?: number; color?: string }
+
+export function Ground(props: GroundProps) {
   return decoration(() => ({ kind: "ground", size: props.size ?? 10, y: props.y ?? 0, color: props.color ?? "#465263" }));
 }
 
-export function Grid(props: { size?: number; divisions?: number; y?: number; color?: string }) {
+export interface GridProps { size?: number; divisions?: number; y?: number; color?: string }
+
+export function Grid(props: GridProps) {
   return decoration(() => ({ kind: "grid", size: props.size ?? 10, divisions: props.divisions ?? 20,
     y: props.y ?? 0.005, color: props.color ?? "#475468" }));
 }
 
-export function Axes(props: { size?: number; position?: Vec3 }) {
+export interface AxesProps { size?: number; position?: Vec3 }
+
+export function Axes(props: AxesProps) {
   return decoration(() => ({ kind: "axes", size: props.size ?? 1, position: props.position ?? [0, 0, 0] }));
 }
 
@@ -560,6 +582,7 @@ function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
 }
 
 export interface InstancesProps extends SolidProps {
+  /** Local coordinates. Replace the array to update positions. */
   positions: readonly Vec3[];
   shape?: "box" | "sphere";
   /** Per-instance side lengths, or diameters for a sphere. */
@@ -575,11 +598,15 @@ export function Instances(props: InstancesProps) {
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }
 
-export function Box(props: SolidProps & { size?: Vec3 }) {
+export interface BoxProps extends SolidProps { size?: Vec3 }
+
+export function Box(props: BoxProps) {
   return solid(props, "box", () => props.size ?? [1, 1, 1]);
 }
 
-export function Sphere(props: SolidProps & { radius?: number }) {
+export interface SphereProps extends SolidProps { radius?: number }
+
+export function Sphere(props: SphereProps) {
   return solid(props, "sphere", () => {
     const d = (props.radius ?? 0.5) * 2;
     return [d, d, d];

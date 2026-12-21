@@ -18,21 +18,21 @@ export function Lighting(props: { close: () => void }) {
         <Camera3D position={[-5.4, 4, 9.2]} />
         <OrbitControls minDistance={3} maxDistance={26} />
         <AmbientLight brightness={180} />
-        <DirectionalLight position={[-4, 6, 3]} illuminance={lighting() === 0 ? 4700 : 800}
+        <DirectionalLight position={[-4, 6, 3]} illuminance={lighting() === 0 ? 4700 : 1700}
           shadows={shadows() && lighting() === 0} />
         <If when={lighting() === 1}>
-          <PointLight position={[-1, 3.6, 1.5]} color="#FFB15A" intensity={125000} shadows={shadows()} />
+          <PointLight position={[-1, 3.6, 1.5]} color="#FFB15A" intensity={1150000} shadows={shadows()} />
         </If>
         <If when={lighting() === 2}>
           <SpotLight position={[2, 4.5, 2]} target={[0, 0, 0]} color="#6DD8FF"
-            angle={0.66} intensity={65000} shadows={shadows()} />
+            angle={0.54} intensity={1800000} shadows={shadows()} />
         </If>
         <Ground y={-1.29} size={11} color="#354560" />
         <If when={guides()}>
           <Grid y={-1.278} size={11} divisions={22} color="#475974" />
           <Axes position={[-3.2, -1.26, 1.8]} size={1.35} />
         </If>
-        <GLTFModel src="pump.glb" onLoad={info => clip.set(info.animations.join(" / "))}
+        <GLTFModel src="pump.glb" onLoad={info => clip.set(info.animations[0] ?? "缺少片段")}
           animation={{ clip: "Disassemble", playing: playing(), loop: true,
             speed: [0.5, 1, 2][speed()], restart: restart() }} />
       </Canvas3D>

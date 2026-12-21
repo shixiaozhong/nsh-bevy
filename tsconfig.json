@@ -1,4 +1,4 @@
 {
   "extends": "./examples/playground/.nsh/tsconfig.json",
-  "include": ["src/**/*.tsx"]
+  "include": ["src/**/*.tsx", "tests/**/*.ts"]
 }

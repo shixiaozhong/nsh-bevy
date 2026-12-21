@@ -1,0 +1,37 @@
+# Compare only the GPU surface, excluding the fixed 288-point control panel.
+# Use a regular sampling grid so the checks scale with the Windows display DPI.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+function Assert-CanvasChange {
+    param([string]$Before, [string]$After, [switch]$Stable)
+    $a = [System.Drawing.Bitmap]::new((Join-Path $PSScriptRoot "../.nsh/$Before.png"))
+    try {
+        $b = [System.Drawing.Bitmap]::new((Join-Path $PSScriptRoot "../.nsh/$After.png"))
+        try {
+            if ($a.Size -ne $b.Size) { throw "Screenshot sizes differ for $Before and $After" }
+            $changes = 0
+            $step = [Math]::Max(1, [int]($a.Width / 260))
+            $right = [int]($a.Width * 0.71)
+            for ($y = $step; $y -lt $a.Height; $y += $step) {
+                for ($x = $step; $x -lt $right; $x += $step) {
+                    if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) {
+                        $changes++
+                    }
+                }
+            }
+            Write-Host "$Before -> $After    $changes changed samples"
+            if ($Stable -and $changes -gt 5) { throw "Expected a stable image after $Before" }
+            if (!$Stable -and $changes -lt 25) { throw "No visible change after $Before" }
+        } finally { $b.Dispose() }
+    } finally { $a.Dispose() }
+}
+
+Assert-CanvasChange studio disassembled
+Assert-CanvasChange disassembled paused -Stable
+Assert-CanvasChange studio restarted -Stable
+Assert-CanvasChange restarted unshadowed
+Assert-CanvasChange unshadowed plain
+Assert-CanvasChange plain point
+Assert-CanvasChange point spot
+Assert-CanvasChange field-blue field-green
+Assert-CanvasChange field-green field-turn

@@ -25,6 +25,8 @@ try {
             nsh test Field.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Field tests failed." }
             nsh test Render.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
+            & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "NSH $Action failed ($LASTEXITCODE)." }

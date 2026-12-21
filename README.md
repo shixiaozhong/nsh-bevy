@@ -31,6 +31,14 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## 第七阶段 · 本地接入与回归检查
+
+从包名 `nsh-bevy` 导入组件和类型。每个组件均提供同名的 Props 类型，例如 `InstancesProps`、`GLTFModelProps` 和 `SpotLightProps`。完整列表与使用约定见[公开接口](docs/api.md)。
+
+- 用 `.\dev.ps1 check` 生成宿主类型并检查示例。根目录 `tsconfig.json` 同时包含[类型契约测试](tests/public-api.ts)，可用 TypeScript 执行 `tsc -p tsconfig.json --noEmit`。
+- 用 `.\dev.ps1 test` 验证 Rust、Windows 原生交互和渲染。脚本会在示例的 `.nsh` 中生成截图，并比较场景区域。运行需要 Windows DX12，默认无界面，不启动浏览器。
+- 目前仅通过本地路径接入。独立工程按需复制自有模型资源，在宿主目录运行 NSH 命令。库不依赖任何独立验证工程。
+
 ## 第六阶段 · 批量场景
 
 “批量场景”提供 256、2500 和 10000 个方块。相同几何体和材质使用一个 Instances 节点，传入本地坐标数组。下标从零开始。
@@ -53,7 +61,7 @@ export function ArrayScene() {
 
 ## 第五阶段 · 灯光与动画
 
-从示例的“灯光与动画”进入泵组拆装实验。切换主光源、阴影和参考线，播放、暂停或回到首帧。动画数据位于示例的 `assets/pump.glb` 内，与画布旋转速度独立。
+从示例的“灯光与动画”进入泵组拆装实验。切换主光源、阴影和参考线，播放、暂停或回到首帧。动画数据位于示例的 `assets/pump.glb` 内，与画布旋转速度独立。Disassemble 循环拆装，Inspect 用于单次展开并停留在检修姿态。
 
 ```tsx
 import { AmbientLight, Axes, Canvas3D, DirectionalLight, GLTFModel, Grid, Ground,
@@ -191,7 +199,7 @@ Get-Content -Raw -Encoding utf8 scripts/verify-window.js | nsh test --attach=879
 
 - `Cargo.toml` 定义包名、版本、原生依赖。`nsh.json` 把公共入口 `nsh-bevy` 映射到 `src/index.tsx`。
 - `src/index.tsx` 导出组件和 TypeScript 类型，内部导入 `nsh-bevy-native`。`src/lib.rs` 注册 `bevy.scene`。
-- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/nodes.rs` 处理节点覆盖，`src/camera.rs` 计算取景。`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
+- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/animation.rs` 绑定实例动画，`src/environment.rs` 管理照明和辅助几何，`src/instances.rs` 复用批量对象。`src/nodes.rs` 处理节点覆盖，`src/camera.rs` 计算取景。`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
 - [组件参数和设备限制](docs/architecture.md) · [示例交互设计](examples/playground/DESIGN.md)
 
 当前支持范围为 Windows DX12 单画布和本地路径依赖。未发布到远程仓库。暂未验证多画布、设备丢失恢复、Web 或移动端。

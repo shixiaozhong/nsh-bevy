@@ -150,7 +150,7 @@ data.extend(struct.pack("<5f", *times))
 clock = len(accessors)
 accessors.append(dict(bufferView=len(views)-1, componentType=5126, count=len(times),
                       type="SCALAR", min=[times[0]], max=[times[-1]]))
-channels, samplers = [], []
+channels, samplers, inspection = [], [], []
 for name, offset in [("Motor", (.72,.67,0)), ("Pump", (-.58,.36,0)),
                      ("Terminal", (0,.62,0)), ("Outlet", (0,.58,0)), ("Fan", (.48,0,0))]:
     index = next(i for i, n in enumerate(nodes) if n["name"] == name)
@@ -159,8 +159,13 @@ for name, offset in [("Motor", (.72,.67,0)), ("Pump", (-.58,.36,0)),
     del views[-1]["target"]
     channels.append(dict(sampler=len(samplers), target=dict(node=index, path="translation")))
     samplers.append(dict(input=clock, output=track, interpolation="LINEAR"))
+    # Distinct final pose lets the independent host verify one-shot playback.
+    held = attribute([rest, offset, offset, offset, offset])
+    del views[-1]["target"]
+    inspection.append(dict(input=clock, output=held, interpolation="LINEAR"))
 clip = dict(name="Disassemble", channels=channels, samplers=samplers)
-doc = dict(animations=[clip], asset={"version":"2.0"}, scene=0, scenes=[dict(nodes=[0])], nodes=nodes,
+inspect_clip = dict(name="Inspect", channels=channels, samplers=inspection)
+doc = dict(animations=[clip, inspect_clip], asset={"version":"2.0"}, scene=0, scenes=[dict(nodes=[0])], nodes=nodes,
            meshes=meshes, materials=materials, buffers=[dict(byteLength=len(data))],
            bufferViews=views, accessors=accessors)
 header = json.dumps(doc, separators=(",", ":")).encode()
