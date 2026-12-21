@@ -1,4 +1,5 @@
-import { Box, Sphere, type Vec3 } from "nsh-bevy";
+import { signal } from "nsh";
+import { Box, Group, Sphere, StandardMaterial, type Vec3 } from "nsh-bevy";
 
 export const palettes = [
   ["#215CF2", "#26A1FF", "#6ED9FF", "#FF6E17"],
@@ -59,5 +60,43 @@ export function Peaks(props: ModelProps) {
     <Each of={columns}>{(bar) => (
       <Box position={bar().position} size={bar().size} color={props.colors[bar().layer]} />
     )}</Each>
+  );
+}
+
+const units = ["P-01", "P-02", "P-03"];
+const vents = [0, 1, 2, 3];
+
+export function Equipment(props: ModelProps & {
+  finish: number;
+  selected: string;
+  select: (name: string) => void;
+}) {
+  const hover = signal("");
+  return (
+    <Group rotation={[0, 0.32, 0]}>
+      <Each of={units}>{(name, i) => (
+        <Group id={name()} position={[(i() - 1) * 1.57, 0, 0]}
+          onPointerEnter={(e) => hover.set(e.currentTargetId)}
+          onPointerLeave={() => hover.set("")}
+          onClick={(e) => props.select(e.currentTargetId)}>
+          <Box size={[1.42, 2.8, 1.25]}>
+            <StandardMaterial color={props.colors[props.selected === name() ? 3 : i()]}
+              metalness={props.finish === 1 ? 0.88 : 0.12}
+              roughness={props.finish === 0 ? 0.78 : 0.2}
+              opacity={props.finish === 2 ? 0.4 : 1}
+              emissive={hover() === name() ? "#484E54" : props.selected === name() ? "#602509" : "#091425"} />
+          </Box>
+          <Box position={[0, -1.48, 0]} size={[1.3, 0.16, 1.14]} color="#192438" />
+          <Box position={[0, 1.46, 0]} size={[1.24, 0.12, 1.06]} color="#566882" />
+          <Box position={[0, 0.7, 0.65]} size={[1.16, 0.64, 0.08]} color="#08172A" />
+          <Sphere position={[-0.3, 0.7, 0.73]} radius={0.14}
+            material={{ color: "#37F3CE", emissive: props.selected === name() ? "#FFFFB4" : "#15BE8B" }} />
+          <Box position={[0.18, 0.7, 0.71]} size={[0.47, 0.08, 0.05]} color="#AEF8ED" />
+          <Each of={vents}>{(n) => (
+            <Box position={[0, -0.53 - n() * 0.16, 0.64]} size={[0.94, 0.056, 0.032]} color="#162339" />
+          )}</Each>
+        </Group>
+      )}</Each>
+    </Group>
   );
 }

@@ -9,17 +9,30 @@
 | Canvas3D | `class` 默认为 flex-1。speed 为全场景绕 Y 轴旋转的弧度每秒，限制在 -10 到 10，默认为 0。改变 reset 的值可归零角度并恢复相机。 |
 | Camera3D | position 三元组，默认相机位于 [4.7, 3.7, 7]。不可与 Y 轴共线。 |
 | DirectionalLight | position 三元组，illuminance 单位 lux，范围 0 到 100000。未声明时使用 3100 lux 的默认光源。 |
-| Box | 必填 color，position 默认原点，size 为三个方向的边长，默认 [1, 1, 1]。 |
-| Sphere | 必填 color，position 默认原点，radius 默认为 0.5。 |
+| Box | 可选 color、material，position 默认原点，size 为三个方向的边长，默认 [1, 1, 1]。 |
+| Sphere | 可选 color、material，position 默认原点，radius 默认为 0.5。 |
+| StandardMaterial | Box 或 Sphere 的材质。color 默认继承几何体颜色或白色，emissive 默认黑色。metalness、roughness、opacity 范围均为 0 到 1，分别默认 0、0.55、1。 |
 | Group | 变换容器，按嵌套顺序相乘，上限 32 层。 |
 | OrbitControls | 每个画布一份，enabled 默认 true，target 默认为原点，minDistance 与 maxDistance 默认 0.25 和 200，有效范围 0.01 到 10000。 |
 | GLTFModel | src 是相对应用 assets 目录的本地路径，scene 是可选的零基索引。默认使用文件指定场景或首个场景。 |
 
 Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ 欧拉弧度，scale 可传数值或 XYZ 三元组，每轴绝对值范围 0.001 到 1000。每个局部变换先缩放、再旋转、最后平移，沿 Bevy ChildOf 关系逐层合成。模型和组挂载时分配稳定 ID，父组必须先于子节点注册。相机和方向光独立于场景旋转根节点。
 
-颜色使用 `#RRGGBB`。材质按不透明 UNORM 预览调色，不保证精确的 sRGB 还原。最多一台相机、一盏光和 1024 个空间节点（含组和模型实例）。方向向量长度须在 0.1 到 1000 之间，几何尺寸（含球直径）须在 0.001 到 1000 之间。
+颜色使用 `#RRGGBB`。材质按 UNORM 预览调色，不保证精确的 sRGB 还原。最多一台相机、一盏光和 1024 个空间节点（含组和模型实例）。方向向量长度须在 0.1 到 1000 之间，几何尺寸（含球直径）须在 0.001 到 1000 之间。
 
 `onRendered({ width, height, backend, count })` 表示 Bevy 已处理新场景或尺寸，不能用作 GPU 完成栅栏。无效数据由 `onFault(message)` 返回，保留上次有效场景。修复数据后可以继续渲染。设备初始化或渲染器失败则需要重新挂载画布。
+
+## 拾取与事件
+
+- 在 Box、Sphere、GLTFModel 或 Group 设置字符串 `id`。省略时回调使用内部编号的字符串，仅在本次挂载期间有效。内部编号独立于业务 ID，节点卸载后丢弃迟到的命中。
+- `onClick`、`onPointerMove` 从叶节点沿 Group 向上传递。`onPointerEnter`、`onPointerLeave` 仅通知新进入或刚离开的那段路径。同组内切换零件不会重复触发组的移入移出。`stopPropagation()` 仅作用于当前事件。点击背景时调用 Canvas3D 的 `onPointerMissed()`，不会穿过没有回调的实体。
+- 事件中的 `id` 指命中对象，`currentTargetId` 指当前处理者，`position` 是世界坐标三元组，`distance` 是到相机的世界距离。glTF 中的网格归属对应的 GLTFModel 实例，`nodeName` 取最近的具名父节点，可能为空或重复。离开事件沿用最后一次命中。
+- NSH 发送画布局部逻辑坐标，按帧缩放和相机视口换算。Bevy 更新世界变换后发射射线，先检查局部包围盒，再进行双面三角形求交，以世界距离确定最近命中。支持嵌套非均匀缩放。只检查 CPU 可读的静态三角形，不采样纹理透明区域或 GPU 顶点变形。
+- 点击和悬停分开传递，同类输入在帧内合并。悬停随鼠标移动更新，静止指针下的场景动画不会持续重算。按下后移动超过 4 个逻辑单位抑制点击。相机操作仍由 OrbitControls 控制。
+
+## 材质
+
+每个几何体使用一个 StandardMaterial 子组件或一个 `material` 属性，材质内的 color 优先。单独使用几何体的 color 时沿用 v0.2 的自发光调色。opacity 小于 1 时使用 AlphaMode::Blend，半透明表面可拾取，完全透明的材质不挡住后方对象。glTF 使用文件内材质。复杂相交透明表面的排序受 Bevy 混合管线限制。
 
 ## 分工
 

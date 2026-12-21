@@ -3,7 +3,9 @@ use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
 
 mod graph;
+mod material;
 mod model;
+mod picking;
 mod renderer;
 
 #[native_module("nsh-bevy-native")]

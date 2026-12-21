@@ -16,6 +16,7 @@ use nsh_core::JsonValue;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
 use crate::graph::{Graph, Orbit, SceneData, TARGET};
+use crate::picking::Request;
 
 #[derive(Default)]
 pub struct Scene {
@@ -23,6 +24,8 @@ pub struct Scene {
     graph: Option<Graph>,
     pending: Option<SceneData>,
     invalid: Option<String>,
+    hover: Option<Request>,
+    click: Option<Request>,
     orbit: Option<Orbit>,
     view_dirty: bool,
     view_error: Option<String>,
@@ -150,6 +153,22 @@ impl GpuRenderer for Scene {
                 }
                 self.report = true;
             }
+            "hover" | "click" => {
+                let request = value.filter(|v| !v.is_null()).and_then(|v| {
+                    match serde_json::from_value(v.clone()) {
+                        Ok(request) => Some(request),
+                        Err(e) => {
+                            log::warn!("Invalid pointer coordinates: {e}");
+                            None
+                        }
+                    }
+                });
+                if name == "hover" {
+                    self.hover = request;
+                } else {
+                    self.click = request;
+                }
+            }
             "orbit" => {
                 match serde_json::from_value::<Option<Orbit>>(value.cloned().unwrap_or_default()) {
                     Ok(orbit) => {
@@ -250,6 +269,17 @@ impl GpuRenderer for Scene {
         }
         graph.rotate(world, self.angle);
         apps.update();
+        if !self.loading {
+            for (kind, input) in [("hover", self.hover.take()), ("click", self.click.take())] {
+                if let Some(request) = input {
+                    let hit = graph.pick(apps.main.world_mut(), &request, frame.scale());
+                    frame.emit(
+                        "picked",
+                        serde_json::json!({"seq":request.seq,"kind":kind,"hit":hit}),
+                    );
+                }
+            }
+        }
         if let Some(error) = apps.main.world().get_resource::<Failure>() {
             self.failure = Some(error.0.clone());
             frame.emit("fault", error.0.clone().into());

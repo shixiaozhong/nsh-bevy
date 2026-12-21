@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Model, Source};
+use crate::{material::Paint, picking::Target};
 use bevy::{
     camera::{ManualTextureViewHandle, RenderTarget},
     core_pipeline::tonemapping::Tonemapping,
@@ -94,7 +95,7 @@ pub struct Solid {
     shape: Shape,
     local: Local,
     size: [f32; 3],
-    color: String,
+    material: Paint,
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,13 +202,7 @@ impl SceneData {
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
                         return Err("模型位置或尺寸超出范围".into());
                     }
-                    let color = solid.color.as_bytes();
-                    if color.len() != 7
-                        || color[0] != b'#'
-                        || !color[1..].iter().all(u8::is_ascii_hexdigit)
-                    {
-                        return Err("颜色格式应为 #RRGGBB".into());
-                    }
+                    solid.material.validate()?;
                     solids.push(solid);
                 }
             }
@@ -243,7 +238,7 @@ struct Object {
 }
 
 pub struct Graph {
-    camera: Entity,
+    pub(crate) camera: Entity,
     eye: Vec3,
     groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
@@ -351,6 +346,7 @@ impl Graph {
                     Model::spawn(world, source, parent, transform)
                 }
             };
+            world.entity_mut(model.entity).insert(Target(id));
             self.models.insert(id, model);
         }
         for old in old_models.into_values() {
@@ -367,10 +363,10 @@ impl Graph {
             let parent = spec.local.parent(self);
             let object = if let Some(mut old) = previous.remove(&id) {
                 if old.spec != spec {
-                    if old.spec.color != spec.color {
+                    if old.spec.material != spec.material {
                         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
                         *materials.get_mut(&old.material).expect("live material") =
-                            material(&spec.color);
+                            spec.material.build();
                     }
                     world.entity_mut(old.entity).insert((
                         Mesh3d(mesh.clone()),
@@ -383,10 +379,11 @@ impl Graph {
             } else {
                 let handle = world
                     .resource_mut::<Assets<StandardMaterial>>()
-                    .add(material(&spec.color));
+                    .add(spec.material.build());
                 let entity = world
                     .spawn((
                         Mesh3d(mesh.clone()),
+                        Target(id),
                         MeshMaterial3d(handle.clone()),
                         transform,
                         ChildOf(parent),
@@ -412,23 +409,12 @@ impl Graph {
     }
 }
 
-// The NSH output is an unorm surface. Tune the palette for this opaque demo.
-fn material(hex: &str) -> StandardMaterial {
-    let c = Srgba::hex(hex).expect("validated hex color");
-    StandardMaterial {
-        base_color: Color::linear_rgb(c.red, c.green, c.blue),
-        emissive: LinearRgba::rgb(c.red * 0.35, c.green * 0.35, c.blue * 0.35),
-        perceptual_roughness: 0.55,
-        ..default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     fn solid(id: u32) -> serde_json::Value {
-        json!({"type":"solid","id":id,"shape":"box","local":{},"size":[1,1,1],"color":"#2288ff"})
+        json!({"type":"solid","id":id,"shape":"box","local":{},"size":[1,1,1],"material":{"color":"#2288ff","metalness":0,"roughness":0.55,"opacity":1}})
     }
 
     #[test]
@@ -455,7 +441,7 @@ mod tests {
         let handle = graph.objects[&1].material.clone();
         let removed = graph.objects[&2].entity;
         let mut updated = solid(1);
-        updated["color"] = json!("#ff0000");
+        updated["material"]["color"] = json!("#ff0000");
         updated["shape"] = json!("sphere");
         graph.apply(&mut world, SceneData::parse(&json!([updated])).unwrap());
         assert_eq!(graph.objects[&1].entity, original);

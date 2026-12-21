@@ -31,6 +31,37 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## v0.3.0 · 拾取、事件与材质
+
+从旧版本升级时，在应用目录重新执行 `nsh add --path C:/nsh-bevy`，然后重启 Windows 宿主。原有 `color` 简写仍可使用。示例中点击球体切换材质，点击背景取消选择。
+
+```tsx
+import { signal } from "nsh";
+import { Canvas3D, OrbitControls, Sphere, StandardMaterial } from "nsh-bevy";
+
+export function Inspector() {
+  const selected = signal(false);
+  const hover = signal(false);
+  return (
+    <Canvas3D onPointerMissed={() => selected.set(false)}>
+      <OrbitControls />
+      <Sphere id="core" radius={1.2}
+        onPointerEnter={() => hover.set(true)}
+        onPointerLeave={() => hover.set(false)}
+        onClick={() => selected.update(v => !v)}>
+        <StandardMaterial color={selected() ? "#10D4BA" : "#FF7327"}
+          metalness={0.3} roughness={0.45} opacity={selected() ? 0.72 : 1}
+          emissive={hover() ? "#554220" : "#000000"} />
+      </Sphere>
+    </Canvas3D>
+  );
+}
+```
+
+- `Box`、`Sphere`、`GLTFModel` 和 `Group` 支持 `id`、`onClick`、`onPointerEnter`、`onPointerLeave`、`onPointerMove`。事件从最近命中的对象向父组传递。用 `event.stopPropagation()` 停止当前事件，拖动相机不会触发选中。
+- `PointerEvent3D` 包含目标 `id`、当前处理者 `currentTargetId`、世界坐标 `position`、到相机的距离 `distance` 和可选的 glTF 节点名 `nodeName`。建议给业务对象提供唯一字符串 ID。
+- `Box` 和 `Sphere` 可使用一个 `StandardMaterial` 子组件，或传 `material={{ color: "#26A1FF", roughness: 0.4 }}`。glTF 保留文件材质。范围、默认值和拾取限制见[接口说明](docs/architecture.md)。
+
 ## v0.2.0 · 层级、相机和本地模型
 
 将一个受信任的 glTF 2.0 模型放到**应用工作目录**的 `assets/` 下。在应用根目录运行 `nsh run --target windows`。可直接使用示例目录内的 `assets/aster.glb`。若从 0.1.0 升级，再执行一次 `nsh add --path C:/nsh-bevy` 更新锁文件和宿主，保留原有 TypeScript 导入。
@@ -60,7 +91,7 @@ export function Flight() {
 
 ## 示例和测试
 
-`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵、飞船、姿态、配色和旋转控制。在仓库根目录使用 PowerShell 7 运行以下命令。
+`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵和飞船。切换到“设备”可悬停提亮、点击选中整组零件，切换哑光、金属和半透明外壳，或点击背景清空选择。在仓库根目录使用 PowerShell 7 运行以下命令。
 
 ```powershell
 .\dev.ps1 check
@@ -81,7 +112,7 @@ Get-Content -Raw -Encoding utf8 scripts/verify-window.js | nsh test --attach=879
 
 - `Cargo.toml` 定义包名、版本、原生依赖。`nsh.json` 把公共入口 `nsh-bevy` 映射到 `src/index.tsx`。
 - `src/index.tsx` 导出组件和 TypeScript 类型，内部导入 `nsh-bevy-native`。`src/lib.rs` 注册 `bevy.scene`。
-- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。
+- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
 - [组件参数和设备限制](docs/architecture.md) · [示例交互设计](examples/playground/DESIGN.md)
 
 当前支持范围为 Windows DX12 单画布和本地路径依赖。未发布到远程仓库。暂未验证多画布、设备丢失恢复、Web 或移动端。

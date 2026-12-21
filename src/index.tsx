@@ -1,4 +1,4 @@
-import { cleanup, context, gpuView, signal, type JSX, type MouseEvent, type WheelEvent } from "nsh";
+import { cleanup, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
 
 export type Vec3 = readonly [number, number, number];
@@ -35,10 +35,10 @@ type Node =
   | { type: "light"; position: Vec3; illuminance: number }
   | { type: "group"; id: number; local: Local }
   | { type: "model"; id: number; local: Local; source: { src: string; scene?: number } }
-  | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; color: string };
+  | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
 type Reader = () => Node;
-type Register = (read: (id: number, parent?: number) => Node) => number;
+type Register = (read: (id: number, parent?: number) => Node, props?: ObjectProps) => number;
 const Scene = context<Register | undefined>(undefined);
 const Parent = context<number | undefined>(undefined);
 
@@ -116,10 +116,123 @@ function createOrbit(reset: () => number) {
   return { attach, view, move, wheel, clear };
 }
 
+export interface PointerEvent3D {
+  /** The leaf object and the object handling this event, respectively. */
+  id: string;
+  currentTargetId: string;
+  nodeName?: string;
+  position: Vec3;
+  /** World-space distance from the camera. */
+  distance: number;
+  stopPropagation(): void;
+}
+
+type Handler = (event: PointerEvent3D) => void;
+export interface ObjectProps extends TransformProps {
+  id?: string;
+  onClick?: Handler;
+  onPointerEnter?: Handler;
+  onPointerLeave?: Handler;
+  onPointerMove?: Handler;
+}
+
+interface Request { seq: number; x: number; y: number }
+interface Hit { id: number; nodeName: string | null; position: Vec3; distance: number }
+interface Pick { seq: number; kind: "hover" | "click"; hit: Hit | null }
+
+function createPointer(canvas: Canvas3DProps) {
+  const nodes = new Map<number, { props: ObjectProps; parent?: number }>();
+  const hover = signal<Request | null>(null);
+  const click = signal<Request | null>(null);
+  let hoverListeners = 0;
+  let clickListeners = 0;
+  let previous: Hit | null = null;
+  let seq = 0;
+  let canceled = 0;
+  let start: PressEvent["position"] | undefined;
+  let dragged = false;
+
+  function path(hit: Hit | null) {
+    const result: number[] = [];
+    for (let id = hit?.id; id !== undefined; id = nodes.get(id)?.parent) result.push(id);
+    return result;
+  }
+  const label = (id: number) => nodes.get(id)?.props.id ?? String(id);
+  function dispatch(key: "onClick" | "onPointerEnter" | "onPointerLeave" | "onPointerMove",
+                    hit: Hit, ids: number[]) {
+    let stopped = false;
+    const id = label(hit.id);
+    for (const current of ids) {
+      nodes.get(current)?.props[key]?.({
+        id, currentTargetId: label(current), nodeName: hit.nodeName ?? undefined,
+        position: hit.position, distance: hit.distance, stopPropagation() { stopped = true; },
+      });
+      if (stopped) break;
+    }
+  }
+  function transition(hit: Hit | null) {
+    const before = previous;
+    previous = hit;
+    const from = path(before);
+    const to = path(hit);
+    if (before) dispatch("onPointerLeave", before, from.filter(id => !to.includes(id)));
+    if (hit) dispatch("onPointerEnter", hit, to.filter(id => !from.includes(id)));
+  }
+  function picked({ kind, hit, seq }: Pick) {
+    if (hit && !nodes.has(hit.id)) return;
+    if (kind === "click") {
+      if (hit) dispatch("onClick", hit, path(hit));
+      else canvas.onPointerMissed?.();
+    } else if (seq > canceled) {
+      transition(hit);
+      if (hit) dispatch("onPointerMove", hit, path(hit));
+    }
+  }
+  function leave() {
+    canceled = seq;
+    transition(null);
+  }
+  function move(e: MouseEvent) {
+    const { x, y } = e.position;
+    if (e.pressedButton) {
+      if (!dragged && start && Math.hypot(x - start.x, y - start.y) > 4) {
+        dragged = true;
+        leave();
+      }
+      return;
+    }
+    if (hoverListeners) hover.set({ x, y, seq: ++seq });
+  }
+  function down(e: PressEvent) {
+    start = e.position;
+    dragged = false;
+  }
+  function press(e: PressEvent) {
+    if (!dragged && e.position && (clickListeners || canvas.onPointerMissed)) {
+      click.set({ ...e.position, seq: ++seq });
+    }
+  }
+  function attach(id: number, props: ObjectProps, parent?: number) {
+    // A static scene without pointer listeners should stay idle on mouse moves.
+    const tracksHover = "onPointerMove" in props || "onPointerEnter" in props || "onPointerLeave" in props;
+    const tracksClicks = "onClick" in props;
+    if (tracksHover) hoverListeners++;
+    if (tracksClicks) clickListeners++;
+    nodes.set(id, { props, parent });
+    cleanup(() => {
+      if (tracksHover) hoverListeners--;
+      if (tracksClicks) clickListeners--;
+      if (previous?.id === id) previous = null;
+      nodes.delete(id);
+    });
+  }
+  return { attach, hover, click, picked, move, leave, down, press };
+}
+
 const Surface = gpuView<
-  { scene: Node[]; orbit: ViewState | null; speed: number; reset: number },
-  { rendered: FrameInfo; fault: string }
->("bevy.scene", { props: ["scene", "orbit", "speed", "reset"], events: ["rendered", "fault"] });
+  { scene: Node[]; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null },
+  { rendered: FrameInfo; fault: string; picked: Pick }
+>("bevy.scene", { props: ["scene", "orbit", "speed", "reset", "hover", "click"], events: ["rendered", "fault", "picked"] });
 
 export interface Canvas3DProps {
   children?: JSX.Element;
@@ -130,16 +243,19 @@ export interface Canvas3DProps {
   /** Change the counter to restore the camera and the initial orientation. */
   reset?: number;
   onRendered?: (frame: FrameInfo) => void;
+  onPointerMissed?: () => void;
   onFault?: (message: string) => void;
 }
 
 export function Canvas3D(props: Canvas3DProps) {
   const readers = signal<Reader[]>([]);
   const orbit = createOrbit(() => props.reset ?? 0);
+  const pointer = createPointer(props);
   let nextId = 0;
-  const register: Register = (read) => {
+  const register: Register = (read, object) => {
     const id = ++nextId;
     const parent = Parent();
+    if (object) pointer.attach(id, object, parent);
     const reader = () => read(id, parent);
     readers.update((current) => [...current, reader]);
     cleanup(() => readers.update((current) => current.filter((r) => r !== reader)));
@@ -154,7 +270,13 @@ export function Canvas3D(props: Canvas3DProps) {
         class={props.class ?? "flex-1"}
         scene={readers().map((read) => read())}
         orbit={orbit.view()}
-        onMouseMove={orbit.move}
+        hover={pointer.hover()}
+        click={pointer.click()}
+        onPicked={pointer.picked}
+        onPressDown={pointer.down}
+        onPress={pointer.press}
+        onMouseMove={(e) => { orbit.move(e); pointer.move(e); }}
+        onMouseLeave={pointer.leave}
         onMouseUp={orbit.clear}
         onWheel={orbit.wheel}
         speed={props.speed ?? 0}
@@ -166,18 +288,18 @@ export function Canvas3D(props: Canvas3DProps) {
   );
 }
 
-function registerNode(read: Parameters<Register>[0]) {
+function registerNode(read: Parameters<Register>[0], props?: ObjectProps) {
   const register = Scene();
   if (!register) throw new Error("3D 节点必须位于 Canvas3D 内");
-  return register(read);
+  return register(read, props);
 }
 
-export function Group(props: TransformProps & { children?: JSX.Element }) {
-  const id = registerNode((id, parent) => ({ type: "group", id, local: local(props, parent) }));
+export function Group(props: ObjectProps & { children?: JSX.Element }) {
+  const id = registerNode((id, parent) => ({ type: "group", id, local: local(props, parent) }), props);
   return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
 }
 
-export interface GLTFModelProps extends TransformProps {
+export interface GLTFModelProps extends ObjectProps {
   /** A .gltf or .glb path relative to the host's assets folder. */
   src: string;
   /** Zero-based scene index. Defaults to the file's default scene or its first scene. */
@@ -187,7 +309,7 @@ export interface GLTFModelProps extends TransformProps {
 export function GLTFModel(props: GLTFModelProps) {
   registerNode((id, parent) => ({
     type: "model", id, local: local(props, parent), source: { src: props.src, scene: props.scene },
-  }));
+  }), props);
   return null;
 }
 
@@ -203,21 +325,56 @@ export function DirectionalLight(props: { position: Vec3; illuminance?: number }
   return null;
 }
 
-export interface SolidProps extends TransformProps { color: string }
+export interface StandardMaterialProps {
+  color?: string;
+  metalness?: number;
+  roughness?: number;
+  opacity?: number;
+  emissive?: string;
+}
 
-export function Box(props: SolidProps & { size?: Vec3 }) {
-  registerNode((id, parent) => ({
-    type: "solid", id, shape: "box", color: props.color,
-    local: local(props, parent), size: props.size ?? [1, 1, 1],
-  }));
+export interface SolidProps extends ObjectProps {
+  color?: string;
+  material?: StandardMaterialProps;
+  children?: JSX.Element;
+}
+
+const Material = context<((props: StandardMaterialProps) => void) | undefined>(undefined);
+
+export function StandardMaterial(props: StandardMaterialProps) {
+  const attach = Material();
+  if (!attach) throw new Error("StandardMaterial 必须位于 Box 或 Sphere 内");
+  attach(props);
   return null;
 }
 
-export function Sphere(props: SolidProps & { radius?: number }) {
+function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
+  const child = signal<StandardMaterialProps | undefined>(undefined);
+  function attach(material: StandardMaterialProps) {
+    if (child() || props.material) throw new Error("每个几何体仅支持一个材质");
+    child.set(material);
+    cleanup(() => child.set(undefined));
+  }
   registerNode((id, parent) => {
+    const m = child() ?? props.material;
+    return { type: "solid", id, shape, local: local(props, parent), size: size(),
+      material: {
+        color: m?.color ?? props.color ?? "#FFFFFF", metalness: m?.metalness ?? 0,
+        roughness: m?.roughness ?? 0.55, opacity: m?.opacity ?? 1,
+        emissive: m ? m.emissive ?? "#000000" : undefined,
+      },
+    };
+  }, props);
+  return <Material.Provider value={attach}>{props.children}</Material.Provider>;
+}
+
+export function Box(props: SolidProps & { size?: Vec3 }) {
+  return solid(props, "box", () => props.size ?? [1, 1, 1]);
+}
+
+export function Sphere(props: SolidProps & { radius?: number }) {
+  return solid(props, "sphere", () => {
     const d = (props.radius ?? 0.5) * 2;
-    return { type: "solid", id, shape: "sphere", color: props.color,
-      local: local(props, parent), size: [d, d, d] };
+    return [d, d, d];
   });
-  return null;
 }
