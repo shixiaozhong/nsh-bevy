@@ -72,7 +72,7 @@ Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ
 
 1. TSX 组件通过 NSH Context 注册惰性读取函数，卸载时注销。每个模型在挂载期间拥有稳定的数字 ID。按依赖缓存每个节点的读取结果。首帧使用完整节点列表，后续使用已确认的基线发送增量。速度和重置计数单独绑定。
 2. Rust 合并补丁，在修改 ECS 之前验证整个候选场景。Graph 按 ID 对比，复用实体、网格和材质句柄，更新变化的属性并销毁消失的节点。全场景共用两份单位网格，模型大小由 Transform 控制。
-3. `GpuRenderer::prepare` 接收 NSH 的 Device 与 Queue。额外创建一个 Instance 仅用于枚举，使用 D3D12 Device 的 LUID 和 DXGI 适配器描述匹配。名称、PCI 地址和驱动版本在同一台机器上也可能重复。HAL 的两个 unsafe 代码块只查询标识，借用不超出保护对象的生命周期。
+3. `GpuRenderer::prepare` 从同一个 `GpuContext` 借用 Device、Queue、Adapter 和 Instance，读取原始 Adapter 的信息，再把这些句柄的克隆传给 Bevy 的 `RenderCreation::manual`。如果缺少 Adapter 或 Instance，初始化失败并通过 `onFault` 报告原因。扩展不会扫描显卡、创建设备或访问底层 HAL。
 4. 手动初始化 Bevy，禁用独立窗口和流水线渲染。保留 SubApps，由 NSH 的渲染线程驱动。每帧重新绑定 NSH 提供的真实 TextureView 和格式，再调用 update。整个过程无需从 JS 逐帧同步矩阵，也不由扩展读回像素。NSH 的平台合成仍可能回退到读回路径。
 5. 旋转使用 NSH 帧时间，单帧增量上限 100 毫秒。静止画布在初始化时最多连续绘制 4 帧，给相机、网格和 PBR 管线准备时间。后续场景变化或尺寸改变时补绘 1 帧。补帧期间收到的变化会合并到当前批次，批次结束时发出 rendered 事件。当对象计数下降时额外保留至少 5 帧处理资产回收。按需模式下速度为 0、没有播放、加载或采样任务且补帧结束后停止连续请求帧。这个帧数是针对当前版本验证的经验值，升级 Bevy 后应重新检查静止首帧截图。
 
@@ -84,9 +84,9 @@ Group、Box、Sphere、GLTFModel 的 position 默认为原点，rotation 为 XYZ
 
 ## 兼容性
 
-项目使用 NSH 0.10.1、Bevy 0.20.1 和共享的 wgpu 30。不要单独升级到依赖 wgpu 31 的 Bevy 开发分支。升级后分别检查原生 crate 和 NSH 生成的 Windows 宿主依赖树。
+此分支使用相邻目录 `../nsh` 中的 NSH fork（工作区版本 0.10.0）、Bevy 0.20.1 和共享的 wgpu 30。升级后分别检查原生 crate 和 NSH 生成的 Windows 宿主依赖树。
 
-NSH 暂未提供原始 Adapter 与 Instance，相关上游提案见 [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)。在上游提供后，优先替换 renderer.rs 中的 DX12 匹配逻辑。Bevy 可能覆盖共享设备上的错误回调，生产环境还需验证多实例和设备丢失处理。
+原始句柄接口对应 [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)。示例的目标后端仍为 Windows DX12。Bevy 可能覆盖共享设备上的错误回调，生产环境还需验证多实例和设备丢失处理。
 
 ## 第八阶段 · 增量更新、拾取与资源释放
 

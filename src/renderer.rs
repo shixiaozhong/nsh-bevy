@@ -14,7 +14,7 @@ use bevy::{
     window::ExitCondition,
 };
 use nsh_core::JsonValue;
-use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
+use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer};
 
 use crate::camera::{Focus, Framing};
 use crate::graph::{Graph, Orbit, Snapshot, TARGET, Update};
@@ -50,50 +50,17 @@ pub struct Scene {
 #[derive(Resource)]
 struct Failure(String);
 
-// NSH 0.10.1 only exposes Device and Queue. Only use a separately enumerated
-// adapter for capability queries. All actual GPU work uses NSH's device.
 fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
-    let info = cx.device().adapter_info();
-    if info.backend != wgpu::Backend::Dx12 {
-        return Err(format!("nsh-bevy 需要 DX12，实际后端为 {:?}", info.backend));
-    }
-    let backend = wgpu::Backends::DX12;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: backend,
-        flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    // SAFETY: only read adapter identity through live HAL guards. Do not
-    // destroy, mutate or retain any native object from either guard.
-    let luid = unsafe {
-        cx.device()
-            .as_hal::<wgpu::hal::api::Dx12>()
-            .ok_or("无法取得 D3D12 设备")?
-            .raw_device()
-            .GetAdapterLuid()
-    };
-    let adapter = pollster::block_on(instance.enumerate_adapters(backend))
-        .into_iter()
-        .find(|a| {
-            // SAFETY: GetDesc1 only queries the adapter while the guard is held.
-            unsafe {
-                a.as_hal::<wgpu::hal::api::Dx12>()
-                    .and_then(|hal| hal.as_raw().GetDesc1().ok())
-                    .is_some_and(|desc| desc.AdapterLuid == luid)
-            }
-        })
-        .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name))?;
-    log::info!(
-        "NSH GPU: {} ({:?}), matched DXGI LUID",
-        info.name,
-        info.backend
-    );
+    let adapter = cx.adapter().ok_or("NSH 未提供原始 wgpu Adapter")?;
+    let instance = cx.instance().ok_or("NSH 未提供原始 wgpu Instance")?;
+    let info = adapter.get_info();
+    log::info!("NSH GPU: {} ({:?})", info.name, info.backend);
     Ok(RenderCreation::manual(
         cx.device().clone().into(),
         RenderQueue::new(cx.queue().clone()),
         RenderAdapterInfo::new(info),
-        RenderAdapter::new(adapter),
-        RenderInstance::new(instance),
+        RenderAdapter::new(adapter.clone()),
+        RenderInstance::new(instance.clone()),
     ))
 }
 

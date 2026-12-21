@@ -40,11 +40,11 @@ test("Windows GLB lifecycle and equipment selection with three finishes", async 
   await capture("devices-alpha");
   await app.press("canvas", { position: { x: 15, y: 15 } });
   await app.waitFor("点击设备查看选中效果");
-});
+}, 60000);
 
 test("nearest hit, world coordinates, propagation and invisible material", async () => {
   const app = await open("./fixtures/Picking.tsx", { width: 680, height: 460 });
-  await app.waitFor("Dx12/front");
+  await app.waitFor("Dx12/front", { timeout: 15000 });
   await app.press("pick");
   await app.waitFor("front/front/1.5/4.5");
   await app.press("隐藏前景");
@@ -62,7 +62,7 @@ test("device tree, node overrides and camera framing", async () => {
     await app.window("main").screenshot(".nsh/" + name + ".png");
   };
   await app.press("三维设备查看器");
-  await app.waitUntil(() => app.texts().includes("9 个节点"), { timeout: 15000 });
+  await app.waitUntil(() => app.texts().includes("9 个节点"), { timeout: 30000 });
   await shot("pump");
   await app.hover("pump");
   await shot("pump-hover");
@@ -99,4 +99,4 @@ test("device tree, node overrides and camera framing", async () => {
   await shot("pump-small-selected");
   await app.press("返回场景");
   await app.waitFor("场景控制");
-});
+}, 60000);

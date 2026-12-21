@@ -4,7 +4,17 @@ Windows 上的混合型 NSH 组件库。在 TSX 中声明相机、光照和几�
 
 ## 接入现有应用
 
-需要 NSH CLI 0.10.1、Windows x64、DX12 驱动、Rust MSVC 工具链和 Visual Studio C++ Build Tools（含 Windows SDK）。库使用 Bevy 0.20.1。首次接入会编译原生宿主，纯 TSX 热更新无法向旧宿主添加原生渲染器。
+此分支用于验证 [NSH #7162](https://github.com/longbridge/nsh/issues/7162)。将 NSH fork 的 `codex/gpu-context-handles` 分支放在本仓库同级的 `../nsh`，让扩展和生成的宿主使用同一份源码。该分支依赖新增的 `GpuContext::adapter()` 和 `instance()`，仅安装发布版 NSH 无法提供这两个方法。
+
+示例使用 Bevy 0.20.1，目标环境为 Windows x64、DX12 驱动、Rust MSVC 工具链和 Visual Studio C++ Build Tools（含 Windows SDK）。在本仓库根目录用 PowerShell 构建并选用 fork 的 CLI，环境变量只影响当前终端。
+
+```powershell
+cargo build --manifest-path ../nsh/Cargo.toml -p nsh-cli
+$env:Path = "$(Resolve-Path ../nsh/target/debug);$env:Path"
+.\dev.ps1 run
+```
+
+首次接入会编译原生宿主，纯 TSX 热更新无法向旧宿主添加原生渲染器。
 
 在**应用目录**执行，路径指向本仓库根目录。开发期间请保留该目录。
 

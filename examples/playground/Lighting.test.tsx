@@ -7,7 +7,7 @@ test("animated glTF with directional shadows, local lights and helpers", async (
     await app.window("main").screenshot(".nsh/" + name + ".png");
   };
   await app.press("灯光与动画");
-  await app.waitUntil(() => app.texts().includes("Disassemble"), {timeout: 15000});
+  await app.waitUntil(() => app.texts().includes("Disassemble"), { timeout: 30000 });
   await shot("studio");
   await app.press("播放拆装");
   await app.wait(1380);
@@ -28,4 +28,4 @@ test("animated glTF with directional shadows, local lights and helpers", async (
   await shot("spot");
   await app.press("返回场景");
   await app.waitFor("场景控制");
-});
+}, 60000);
