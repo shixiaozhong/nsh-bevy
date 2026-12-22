@@ -1,5 +1,8 @@
 import { AnimatedValue, View, Text, cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
+import { createRuntime, Runtime, transformValue, type ObjectRef } from "./runtime";
+export { createObjectRef, useFrame, useScene, type ObjectHandle, type ObjectRef,
+  type SceneRuntime, type FrameState, type Transition } from "./runtime";
 
 export type Vec2 = readonly [number, number];
 export type Vec3 = readonly [number, number, number];
@@ -23,17 +26,12 @@ export interface TransformProps {
   scale?: number | Vec3;
 }
 
-interface Local {
+interface Local extends TransformValue {
   parent?: number;
-  position: Vec3;
-  rotation: Vec3;
-  scale: Vec3;
 }
 
 function local(props: TransformProps, parent?: number): Local {
-  const s = props.scale ?? 1;
-  return { parent, position: props.position ?? [0, 0, 0], rotation: props.rotation ?? [0, 0, 0],
-    scale: typeof s === "number" ? [s, s, s] : s };
+  return { parent, ...transformValue(props) };
 }
 
 type Node =
@@ -181,6 +179,7 @@ export interface PointerEvent3D {
 
 type Handler = (event: PointerEvent3D) => void;
 export interface ObjectProps extends TransformProps {
+  objectRef?: ObjectRef;
   id?: string;
   onClick?: Handler;
   onPointerEnter?: Handler;
@@ -367,6 +366,7 @@ export function Canvas3D(props: Canvas3DProps) {
   const overlay = createOverlay();
   const readers = signal<Reader[]>([]);
   const pointer = createPointer(props);
+  const runtime = createRuntime(pointer.find);
   let sent = new Map<number, Node>();
   let revision = 0;
   let acknowledged = 0;
@@ -417,7 +417,13 @@ export function Canvas3D(props: Canvas3DProps) {
     const id = ++nextId;
     const parent = Parent();
     if (object) pointer.attach(id, object, parent);
-    const reader = { key: id, read: computed(() => read(id, parent)) };
+    const override = object && runtime.bind(id, object);
+    const reader = { key: id, read: computed(() => {
+      const node = read(id, parent);
+      const patch = override?.();
+      if (patch && "local" in node) node.local = { ...node.local, ...patch };
+      return node;
+    }) };
     readers.update((current) => [...current, reader]);
     cleanup(() => readers.update((current) => current.filter((r) => r !== reader)));
     return id;
@@ -455,7 +461,9 @@ export function Canvas3D(props: Canvas3DProps) {
         onFault={(message) => props.onFault?.(message)}
       />
       <Overlay.Provider value={overlay}>
-        <Controls.Provider value={orbit.attach}>{props.children}</Controls.Provider>
+        <Runtime.Provider value={runtime}>
+          <Controls.Provider value={orbit.attach}>{props.children}</Controls.Provider>
+        </Runtime.Provider>
       </Overlay.Provider>
       </View>
     </Scene.Provider>
@@ -900,7 +908,7 @@ export function Label3D(props: Label3DProps) {
 }
 export interface Marker3DProps extends ObjectProps { color?: string; radius?: number }
 export function Marker3D(props: Marker3DProps) {
-  return <Sphere id={props.id} position={props.position} radius={props.radius ?? 0.08}
+  return <Sphere objectRef={props.objectRef} id={props.id} position={props.position} radius={props.radius ?? 0.08}
     scale={props.scale} rotation={props.rotation} material={{color:props.color ?? "#FF563D", unlit:true}}
     onClick={props.onClick} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} onPointerMove={props.onPointerMove} />;
 }

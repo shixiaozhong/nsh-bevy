@@ -36,3 +36,4 @@ Assert-CanvasChange point spot
 Assert-CanvasChange field-blue field-green
 Assert-CanvasChange field-green field-turn
 Assert-CanvasChange lab-result lab-empty
+Assert-CanvasChange runtime-raised runtime-lowered

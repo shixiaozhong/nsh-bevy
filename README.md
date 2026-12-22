@@ -39,6 +39,13 @@ export function Scene() {
 
 `.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
+## 第十一阶段 · 场景运行时
+
+运行 `.\dev.ps1 run`，进入“应用实验室 → 运行时”。启动转子后，`useFrame` 按 NSH 帧间隔驱动转动。升降护罩时，两个独立对象只需提交一次目标变换，由 Bevy 完成补间。暂停、复位或切换页面可观察订阅的生命周期。
+
+- [运行时接口](docs/api.md#场景运行时) 提供对象引用、按 ID 查询、批量更新和本地变换控制。
+- [转子试验台](examples/playground/src/RuntimeLab.tsx) 展示帧回调与原生补间同时工作。
+
 ## 第十阶段 · 材质工坊
 
 运行 `.\dev.ps1 run`，打开“材质工坊”。用同一个三叶结对比编织、铜金属和蓝釉，切换“关闭”和“摄影棚”观察环境反射。“全景”同时显示背景。可切换圆环、开启发光、隐藏轨迹，拖动旋转并点击曲面或轨迹检查拾取。

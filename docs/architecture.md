@@ -2,6 +2,12 @@
 
 新增或改造底层功能前，请遵循 [AGENTS.md 中的 Bevy 复用与选型规则](../AGENTS.md)。
 
+## 场景运行时
+
+每个 Canvas3D 在 TSX 上下文中维护独立的对象句柄和帧订阅。运行时写入合并到节点的 local 字段，复用已有的增量序号、确认和快照恢复机制。对象句柄随挂载释放，业务 ID 重用时不继承上一对象的运行时状态。NSH 的 requestAnimationFrame 驱动自定义回调，batch 合并同一轮的变换更新。
+
+原生补间使用 Bevy 的 bevy_curve 特性、EaseFunction 和 Animatable 对 Transform 的插值实现。Tween 挂在逻辑节点根实体上，在 Update 阶段更新，随后由 Bevy 传播全局变换。相同目标重发不会重置起点。按需渲染在补间期间保持唤醒，到达终点后移除组件。快照只保存目标，JS 不需要逐帧往返读取实体。
+
 ## 对外接口
 
 从 `nsh-bevy` 导入。每个逻辑节点需要位于 `Canvas3D` 内部。场景采用右手坐标系，Y 轴向上，默认相机和灯光朝向原点。相机和光源使用世界坐标，不随 Group 变换。

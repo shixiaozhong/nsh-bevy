@@ -135,9 +135,13 @@ impl Instances {
         let (root, material, mut children) = match previous {
             Some(mut old) => {
                 if old.spec.local != spec.local {
-                    world
-                        .entity_mut(old.root)
-                        .insert((spec.local.transform(Vec3::ONE), ChildOf(parent)));
+                    crate::tween::sync(
+                        world,
+                        old.root,
+                        parent,
+                        spec.local.transform(Vec3::ONE),
+                        spec.local.transition,
+                    );
                 }
                 if old.spec.material != spec.material {
                     *world

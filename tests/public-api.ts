@@ -9,10 +9,25 @@ import {
   type GroundProps, type GroupProps, type InstancesProps, type ModelInfo,
   type PointLightProps, type SphereProps, type SpotLightProps, type Vec3,
   type AmbientLightProps, type CameraController, type PointerEvent3D,
-  createCameraController,
+  createCameraController, createObjectRef, useScene, useFrame, type ObjectHandle,
 } from "../src/index";
 
 const eye = [4, 5, 6] as const satisfies Vec3;
+const rotor = createObjectRef();
+const mounted = { objectRef: rotor, position: eye } satisfies GroupProps;
+function drive() {
+  const scene = useScene();
+  const part: ObjectHandle | undefined = scene.getObject("part");
+  scene.batch(() => {
+    part?.animateTo({ position: eye, scale: 2 }, { durationMs: 450 });
+    mounted.objectRef.current?.reset();
+  });
+  // @ts-expect-error Only native easing presets are accepted.
+  part?.animateTo({ scale: 1 }, { durationMs: 100, easing: "unknown" });
+  // @ts-expect-error Handles are managed by the node's lifecycle.
+  rotor.current = null;
+  return useFrame(({ delta }) => rotor.current?.rotateY(delta));
+}
 const camera: CameraController = createCameraController();
 const props: Canvas3DProps = {
   camera,

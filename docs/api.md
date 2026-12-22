@@ -6,6 +6,7 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | --- | --- | --- |
 | 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats |
 | 层级、交互 | Group | ObjectProps、TransformProps、PointerEvent3D |
+| 场景运行时 | createObjectRef、useScene、useFrame | ObjectRef、ObjectHandle、SceneRuntime、FrameState、Transition |
 | 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、LineProps、Vec2、InstancesProps、StandardMaterialProps |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
 | 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
@@ -23,6 +24,48 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 3. GLTFModel 的 src 相对宿主 assets。onLoad 返回节点层级与动画名，按文件内名称控制 ModelNode。模型材质覆盖仅作用于当前实例。未配置 animation 时保持静止。设置 playing 为 false 暂停，restart 递增重播，loop 为 false 时只播放一次。
 4. onRendered 的 width、height 是物理像素。count 为场景对象数，含批量成员。batchCount、instanceCount 仅统计 Instances。该事件用于场景和尺寸确认，不能据此测量每秒帧数。onFault 返回场景或设备错误，onError 用于模型加载错误。
 5. 框架数据结构、内部数字 ID、Rust 注册模块和 gpuView 属性不是调用方接口。只传递公开属性。运行期范围和默认值见[场景同步说明](architecture.md)。
+
+## 场景运行时
+
+`useScene()` 和 `useFrame(callback)` 在 Canvas3D 的子组件初始化时调用。每个画布有独立的对象和订阅。以下示例用两个组分别控制整体移动和叶片旋转。
+
+```tsx
+import { Box, Canvas3D, Group, createObjectRef, useFrame, useScene } from "nsh-bevy";
+
+function Fan() {
+  const rotor = createObjectRef();
+  const scene = useScene();
+  useFrame(({ delta }) => rotor.current?.rotateY(2 * delta));
+  return (
+    <Group id="fan" onClick={() => {
+      scene.getObject("fan")?.animateTo({ position: [0, 1, 0] }, { durationMs: 650 });
+    }}>
+      <Group objectRef={rotor}>
+        <Box size={[2, 0.12, 0.25]} />
+        <Box size={[0.25, 0.12, 2]} />
+      </Group>
+    </Group>
+  );
+}
+
+export function Scene() {
+  return <Canvas3D><Fan /></Canvas3D>;
+}
+```
+
+### 对象与批量更新
+
+- 每次挂载只创建一次 `createObjectRef()`，通过 `objectRef` 绑定。NSH 为原生视图保留了 `ref`。支持 Group、Box、Sphere、Mesh、Line、GLTFModel、Instances 和 Marker3D。模型和批量实例的引用指向整组的根节点。
+- `ref.current` 在挂载前和卸载后为 `null`。同一引用不能同时绑定多个节点。卸载后再操作缓存的旧句柄会抛错，重新挂载应重新读取 `current`。
+- `scene.getObject(id)` 查询当前画布中第一个匹配的对象，未找到时返回 `undefined`。建议使用唯一的业务 ID。查询和引用都反映 TSX 挂载状态，不能用来判断模型是否已经加载。
+- `getTransform()` 返回局部目标值，包含 position、rotation、scale 三个三元组。它不读取 GPU 或补间中间姿态。`setTransform(patch)` 只覆盖传入字段，`rotateY(radians)` 累加局部 XYZ 欧拉角的 Y 分量。`reset()` 清除全部覆盖，恢复当前声明属性。
+- `scene.batch(() => { ... })` 使用 NSH 的同步批处理，同一批内可以读取前一次写入的目标。每次帧回调所在的整轮调度已经批处理。请用新数组提交变换，不要就地修改返回值。
+
+### 帧订阅与原生补间
+
+- `useFrame(({ delta, elapsed, scene }) => { ... })` 返回停止函数，组件卸载时自动停止。每个画布共享一个 NSH 显示帧时钟，时间单位为秒。首帧 delta 为 0，最后一个订阅停止后时钟重置。订阅期间会持续请求 NSH 动画帧，按需渲染的画布在场景更新时才需要重绘。回调不代表 GPU 提交或完成。
+- `animateTo(patch, { durationMs, easing })` 接受 1 至 60000 的整数毫秒，默认 `cubicInOut`，也可选 `linear`。Bevy 在渲染端插值局部变换，旋转通过四元数插值。连续整圈旋转可使用 `rotateY`。
+- 每个对象同一时间有一个变换目标。中途改动画目标会从当前显示姿态重新开始。直接写入或复位会停止该对象的补间。要独立执行多种运动，可像示例一样嵌套 Group。缩放跨正负号、重新挂载和画布重建时直接应用目标，避免经过零缩放或重放过期动画。
 
 ## 自定义几何体与贴图
 
@@ -163,6 +206,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - Lighting.test 从 GLB 中读取 Disassemble，检查播放、暂停、回到首帧、阴影、辅助线和光源切换。
 - Field.test 将阵列从 256 个扩到 10000 个，核对中心成员索引、共享材质和缩容。
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
+- Runtime.test 验证帧订阅、按 ID 查询、原生补间、批量写入、恢复最新声明和旧句柄失效。verify-frames.ps1 对比暂停后护罩升降的画布采样。
 - Workshop.test 验证索引网格、贴图、环境光照、发光、轨迹和深浅主题。verify-workshop.ps1 只比较三维区域。
 - Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
 - dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。

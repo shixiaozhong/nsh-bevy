@@ -191,6 +191,8 @@ impl Scene {
                 }),
         )
         .init_resource::<crate::picking::SmallFaces>()
+        .init_resource::<crate::tween::Active>()
+        .add_systems(bevy::app::Update, crate::tween::advance)
         .add_systems(Last, crate::picking::track_small_faces)
         .insert_resource(ClearColor(Color::linear_rgb(0.047, 0.075, 0.135)));
         app.finish();
@@ -502,7 +504,8 @@ impl GpuRenderer for Scene {
             self.fault(frame);
             return;
         }
-        self.playing = graph.playing(apps.main.world());
+        self.playing = apps.main.world().resource::<crate::tween::Active>().0
+            || graph.playing(apps.main.world());
         if !self.loading
             && let Some(command) = self.focus.take()
         {

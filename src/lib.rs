@@ -20,6 +20,7 @@ mod renderer;
 mod section;
 mod stats;
 mod texture;
+mod tween;
 
 #[native_module("nsh-bevy-native")]
 fn native(registry: &mut Registry) {

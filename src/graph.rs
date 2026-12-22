@@ -31,6 +31,7 @@ pub(crate) struct Local {
     rotation: [f32; 3],
     #[serde(default = "unit")]
     scale: [f32; 3],
+    pub(crate) transition: Option<crate::tween::Transition>,
 }
 
 impl Local {
@@ -372,6 +373,12 @@ impl SceneData {
                 {
                     return Err("节点位置、旋转或缩放超出范围".into());
                 }
+                if local
+                    .transition
+                    .is_some_and(|t| !(1..=60_000).contains(&t.duration_ms))
+                {
+                    return Err("补间时长必须为 1 到 60000 毫秒".into());
+                }
                 let depth = match local.parent {
                     None => 0,
                     Some(parent) => *depths.get(&parent).ok_or("父组不存在")?,
@@ -686,16 +693,10 @@ impl Graph {
         for (id, local) in scene.groups {
             let entity = old_groups
                 .remove(&id)
-                .unwrap_or_else(|| world.spawn(Visibility::default()).id());
+                .unwrap_or_else(|| world.spawn((Visibility::default(), Target(id))).id());
             let transform = local.transform(Vec3::ONE);
             let parent = local.parent(self);
-            if world.get::<Transform>(entity) != Some(&transform)
-                || world.get::<ChildOf>(entity).map(ChildOf::parent) != Some(parent)
-            {
-                world
-                    .entity_mut(entity)
-                    .insert((Target(id), transform, ChildOf(parent)));
-            }
+            crate::tween::sync(world, entity, parent, transform, local.transition);
             self.groups.insert(id, entity);
         }
         let mut old_models = std::mem::take(&mut self.models);
@@ -711,13 +712,7 @@ impl Graph {
             let parent = local.parent(self);
             let mut model = match old_models.remove(&id) {
                 Some(old) if old.source == source => {
-                    if world.get::<Transform>(old.entity) != Some(&transform)
-                        || world.get::<ChildOf>(old.entity).map(ChildOf::parent) != Some(parent)
-                    {
-                        world
-                            .entity_mut(old.entity)
-                            .insert((transform, ChildOf(parent)));
-                    }
+                    crate::tween::sync(world, old.entity, parent, transform, local.transition);
                     old
                 }
                 old => {
@@ -779,11 +774,16 @@ impl Graph {
                         || old.spec.size != spec.size
                         || old.spec.shape != spec.shape
                     {
-                        world.entity_mut(old.entity).insert((
-                            Mesh3d(mesh.clone()),
+                        if old.spec.shape != spec.shape {
+                            world.entity_mut(old.entity).insert(Mesh3d(mesh.clone()));
+                        }
+                        crate::tween::sync(
+                            world,
+                            old.entity,
+                            parent,
                             transform,
-                            ChildOf(parent),
-                        ));
+                            spec.local.transition,
+                        );
                     }
                     old.spec = spec;
                 }

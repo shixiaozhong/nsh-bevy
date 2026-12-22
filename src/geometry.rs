@@ -271,13 +271,7 @@ impl Draw {
                     .expect("owned paint") = spec.material.build();
                 old.paint = spec.material;
             }
-            if world.get::<Transform>(old.entity) != Some(&transform)
-                || world.get::<ChildOf>(old.entity).map(ChildOf::parent) != Some(parent)
-            {
-                world
-                    .entity_mut(old.entity)
-                    .insert((transform, ChildOf(parent)));
-            }
+            crate::tween::sync(world, old.entity, parent, transform, spec.local.transition);
             return old;
         }
         let mesh = world.resource_mut::<Assets<Mesh>>().add(data.mesh.clone());
