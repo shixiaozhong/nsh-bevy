@@ -1,3 +1,4 @@
+import { Editor } from "./Editor";
 import { signal, View } from "nsh";
 import { Action, Choices } from "./ui";
 import { Twin } from "./Twin";
@@ -9,10 +10,11 @@ export function Studio(props: { close: () => void }) {
       <View class="flex-row items-center p-3 gap-4 bg-card border-b border-border">
         <View class="w-24"><Action label="返回场景" onPress={props.close} /></View>
         <View class="flex-1">
-          <Choices title="应用实验室" options={["数字孪生"]} value={tab()} change={i => tab.set(i)} />
+          <Choices title="应用实验室" options={["数字孪生","变换编辑"]} value={tab()} change={i => tab.set(i)} />
         </View>
       </View>
       <If when={tab() === 0}><Twin /></If>
+      <If when={tab() === 1}><Editor /></If>
     </View>
   );
 }

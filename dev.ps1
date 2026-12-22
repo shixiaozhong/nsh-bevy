@@ -41,6 +41,8 @@ try {
             & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-workshop.ps1")
             nsh test Twin.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Twin tests failed." }
+            nsh test Editor.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Editor tests failed." }
             nsh test Render.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
             & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")

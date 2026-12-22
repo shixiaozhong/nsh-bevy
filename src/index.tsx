@@ -1,4 +1,4 @@
-import { View, Text, cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
+import { AnimatedValue, View, Text, cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
 
 export type Vec2 = readonly [number, number];
@@ -918,5 +918,95 @@ export function AngleMeasure(props: AngleMeasureProps) {
     <If when={Math.hypot(...a())>0}><Line points={[props.start,props.vertex]} width={0.018} color={props.color ?? "#FFBE66"} /></If>
     <If when={Math.hypot(...b())>0}><Line points={[props.vertex,props.end]} width={0.018} color={props.color ?? "#FFBE66"} /></If>
     <Label3D position={props.vertex} offset={[26,-20]} text={label()} />
+  </>;
+}
+
+export type TransformMode = "translate" | "rotate" | "scale";
+export interface TransformValue { position: Vec3; rotation: Vec3; scale: Vec3 }
+export interface TransformControlsProps {
+  value: TransformValue;
+  mode: TransformMode;
+  /** Step in local units, radians or scale units. Zero disables snapping. */
+  snap?: number;
+  size?: number;
+  onChange: (next: TransformValue) => void;
+  onCommit?: (next: TransformValue) => void;
+  onDragging?: (active: boolean) => void;
+}
+
+export function adjustTransform(base: TransformValue, mode: TransformMode, axis: 0|1|2, delta: number, snap = 0): TransformValue {
+  const key = mode === "translate" ? "position" : mode === "rotate" ? "rotation" : "scale";
+  const vector: [number, number, number] = [...base[key]];
+  let v = vector[axis] + delta;
+  if (!Number.isFinite(v) || !Number.isFinite(snap) || snap < 0) throw new Error("变换或步长无效");
+  if (snap > 0) v = Math.round(v/snap)*snap;
+  const limit = key === "scale" ? 1000 : 10000;
+  vector[axis] = Math.max(key === "scale" ? 0.001 : -limit, Math.min(limit,v));
+  return {...base, [key]: vector};
+}
+
+export function TransformControls(props: TransformControlsProps) {
+  return <>
+    <AxisHandle controls={props} axis={0} />
+    <AxisHandle controls={props} axis={1} />
+    <AxisHandle controls={props} axis={2} />
+  </>;
+}
+
+function AxisHandle(props: { controls: TransformControlsProps; axis: 0|1|2 }) {
+  const c = props.controls, i = props.axis, name = ["X","Y","Z"][i];
+  const x = new AnimatedValue(0), y = new AnimatedValue(0);
+  const tip = (): Vec3 => {
+    const p: [number,number,number] = [...c.value.position];
+    p[i] += c.size ?? 1.2;
+    return p;
+  };
+  const overlay = Overlay()!;
+  const a = overlay.attach({ get position() { return c.value.position; } });
+  const b = overlay.attach({ get position() { return tip(); } });
+  let active: { value: TransformValue; mode: TransformMode; snap: number; dx: number; dy: number; timer: number } | undefined;
+  function change(dx: number, dy: number) {
+    const drag = active!;
+    return adjustTransform(drag.value,drag.mode,i,dx*drag.dx + dy*drag.dy,drag.snap);
+  }
+  function start() {
+    const p = a(), q = b();
+    if (!p || !q || active) return;
+    const u = q[0]-p[0], v = q[1]-p[1], length = Math.hypot(u,v);
+    const factor = c.mode === "translate" ? (c.size ?? 1.2)/Math.max(length,24) : c.mode === "rotate" ? Math.PI/180 : 0.01;
+    const drag = active = { value:c.value, mode:c.mode, snap:c.snap ?? 0,
+      dx: length < 8 ? factor : factor*u/length, dy: length < 8 ? 0 : factor*v/length, timer:0 };
+    c.onDragging?.(true);
+    let reading = false;
+    drag.timer = setInterval(async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        const [u,v] = await Promise.all([x.getValue(),y.getValue()]);
+        if (active === drag) c.onChange(change(u,v));
+      } finally { reading = false; }
+    },32);
+  }
+  function stop() {
+    if (!active) return;
+    clearInterval(active.timer);
+    active = undefined;
+    c.onDragging?.(false);
+  }
+  cleanup(stop);
+  return <>
+    <Line points={[c.value.position,tip()]} color={["#FF6854","#44D289","#619AFF"][i]} width={0.035} />
+    <Html3D position={tip()} interactive>
+      <View testID={"axis-"+name} class="bg-card rounded-full items-center justify-center w-9 h-9 border border-border hover:bg-muted active:opacity-70"
+        pan={{x,y}} onPanStart={start} onPanEnd={e => {
+          if (!active) return;
+          const next = e.cancelled ? active.value : change(e.translation.x,e.translation.y);
+          stop(); x.set(0); y.set(0);
+          c.onChange(next);
+          if (!e.cancelled) c.onCommit?.(next);
+        }}>
+        <Text class="text-card-foreground font-semibold">{name}</Text>
+      </View>
+    </Html3D>
   </>;
 }
