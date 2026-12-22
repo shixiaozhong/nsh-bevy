@@ -33,7 +33,11 @@ export function Scene() {
 
 ## 应用实验室
 
-打开[应用实验室指南](docs/studio.md)查看三维标注、测量及交互示例。
+运行 `.\dev.ps1 run`，进入“应用实验室”，选择数字孪生、变换编辑、装配检查、画质、场景调度或存档。示例和使用限制见[应用实验室指南](docs/studio.md)。
+
+## 验证与本地分发
+
+`.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
 ## 第十阶段 · 材质工坊
 

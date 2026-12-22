@@ -1,0 +1,42 @@
+# 环境兼容性与本地分发
+
+## 验证范围
+
+| 环境 | 本地覆盖 |
+| --- | --- |
+| Windows 11 x64，系统构建 26300，AMD Radeon(TM) Graphics，DX12 | NSH Windows 无界面宿主，实际设备渲染及采样。800 × 600 逻辑点的接入样例得到 1000 × 750 像素截图 |
+| NSH CLI 0.10.1，nsh-core / nsh-gpu 0.10.1 | 项目本地路径和解压后的本地路径，单画布、同窗双画布、显式重建 |
+| Rust MSVC 1.100.0，Cargo 1.100.0，Bevy 0.20.1 | 组件锁文件、宿主编译、Clippy、设备切换测试、图形特性 |
+| 其他 NSH / Bevy 版本、GPU 厂商、非 Windows、Web、多窗口 | 暂无兼容性结论。真实驱动崩溃后的恢复仍依赖宿主 |
+
+## 一键回归
+
+在仓库根目录使用 PowerShell 7 和已配置的 MSVC、Windows SDK、NSH 及 Rust 工具链。
+
+```powershell
+.\dev.ps1 verify
+```
+
+先执行 nsh check，查找 PATH 上的 tsc 或 NSH 自带的 TypeScript，执行公开接口正反例、格式检查和 Clippy。随后运行 Rust 单元测试、单独的 DX12 设备恢复测试、Playground 的 Windows 用例和画布像素采样检查。失败时脚本抛出错误，原有环境变量会还原。测试图片位于 examples/playground/.nsh。不同显卡的像素不作跨设备比较。重复性能采样另用 `.\dev.ps1 bench`。
+
+## 生成本地组件包
+
+```powershell
+.\distribute.ps1 -SmokeTest
+```
+
+脚本只归档 Git 的当前提交。工作区与暂存区改动不会进入包。默认输出到 target 下的全新目录，可指定 `-Destination C:\nsh-bevy-local`，若目录已存在则拒绝写入。每次输出包含以下文件。
+
+- nsh-bevy.zip 只含 Cargo.toml、Cargo.lock、nsh.json 和 src。项目的资产、构建缓存和独立接入工程不随包分发。
+- manifest.json 记录源码提交及压缩包的 SHA256，便于传输后用 Get-FileHash 复核。哈希用于校验文件一致性。
+- nsh-bevy 为已解压的组件根目录。指定 SmokeTest 后，旁边另建一个 consumer 测试目录。脚本在这里运行 nsh add、nsh check 和 Windows 无界面测试，覆盖历史记录、非法文档、三维渲染、标注和拾取。它不修改现有应用。
+
+本地接入时将解压目录保存在稳定路径，避免长期引用会被清理的 target 目录。进入使用方项目执行以下命令。
+
+```powershell
+nsh add --path C:/nsh-bevy-local/nsh-bevy
+nsh check
+nsh run --target windows
+```
+
+从 `nsh-bevy` 导入公共组件。宿主需要编译原生代码，首次使用可能下载 Cargo 依赖。导出的包不包含第三方依赖缓存和编译后的宿主。项目中的 glTF、贴图与全景图放在宿主 assets 中。脚本不访问 GitHub 私有仓库，不创建标签或发布包。

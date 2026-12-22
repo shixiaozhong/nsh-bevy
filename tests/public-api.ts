@@ -1,5 +1,8 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
+  type ClippingPlane, type CameraEffects, type SceneBudgetProps, type SceneDocument,
+  type Html3DProps, type TransformControlsProps, type AngleMeasureProps, type DistanceMeasureProps,
+  adjustTransform, createSceneHistory, importScene, exportScene,
   type MeshProps, type LineProps, type EnvironmentMapProps, type Vec2, type StandardMaterialProps,
   type RendererState, type Benchmark, type PerformanceStats, type AnimationProps, type AxesProps, type BoxProps, type Camera3DProps,
   type Canvas3DProps, type DirectionalLightProps, type GLTFModelProps, type GridProps,
@@ -84,3 +87,21 @@ const missingRun: Benchmark = { frames: 30 };
 const invalidMode: Canvas3DProps = { renderMode: "manual" };
 // @ts-expect-error Rebuilding uses a counter to distinguish repeated requests.
 const badRecovery: Canvas3DProps = { recover: true };
+
+const clip: ClippingPlane = {normal:[0,1,0],offset:1};
+const effects: CameraEffects = {toneMapping:"aces",bloom:0.3,antiAlias:"fxaa",ssao:true};
+const budget: SceneBudgetProps = {instances:100,models:4};
+const overlay: Html3DProps = {position:eye, offset:[0,8], occlude:true};
+const angle: AngleMeasureProps = {start:eye, vertex:[0,0,0], end:[1,2,3]};
+const distance: DistanceMeasureProps = {start:eye, end:[1,2,3], unit:"mm"};
+const edit: TransformControlsProps = {value:{position:eye,rotation:[0,0,0],scale:[1,1,1]},
+  mode:"translate", onChange(next) { adjustTransform(next,"rotate",1,0.1); }};
+const document: SceneDocument = {camera:eye, objects:[{...edit.value,id:"part",kind:"model",src:"pump.glb"}]};
+const history = createSceneHistory(importScene(exportScene(document)));
+const pixel = camera.project(eye);
+if (pixel) camera.unproject(pixel);
+export const studio = {clip,effects,budget,overlay,angle,distance,edit,history};
+// @ts-expect-error An unsupported tone mapper must fail type checking.
+const invalidTone: CameraEffects = {toneMapping:"custom"};
+// @ts-expect-error A model requires a relative source path.
+const invalidObject: SceneDocument = {camera:eye,objects:[{...edit.value,id:"bad",kind:"model"}]};

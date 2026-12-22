@@ -1,4 +1,4 @@
-param([ValidateSet("run", "check", "test", "bench")][string] $Action = "run")
+param([ValidateSet("run", "check", "test", "bench", "verify")][string] $Action = "run")
 $ErrorActionPreference = "Stop"
 $settings = @{
     CARGO_TARGET_DIR = Join-Path $PSScriptRoot "target"
@@ -11,6 +11,26 @@ try {
     foreach ($key in $settings.Keys) {
         $original[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
         [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
+    }
+    if ($Action -eq "verify") {
+        nsh check
+        if ($LASTEXITCODE) { throw "NSH check failed." }
+        $tsc = Get-Command tsc -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+        if (!$tsc) {
+            $tsc = Get-ChildItem "$env:LOCALAPPDATA/nsh/typescript-*/package/lib/tsc.exe" |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+        }
+        if (!$tsc) { throw "Install TypeScript or run nsh check to prepare tsc." }
+        & $tsc -p (Join-Path $PSScriptRoot "tsconfig.json") --noEmit
+        if ($LASTEXITCODE) { throw "Public type tests failed." }
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            cargo fmt --check
+            if ($LASTEXITCODE) { throw "Formatting failed." }
+            cargo clippy --locked --all-targets -- -D warnings
+            if ($LASTEXITCODE) { throw "Clippy failed." }
+        } finally { Pop-Location }
+        $Action = "test"
     }
     switch ($Action) {
         "run" { nsh run --target windows }
@@ -25,35 +45,16 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") dx12_recovery -- --ignored
             if ($LASTEXITCODE -ne 0) { throw "DX12 recovery test failed." }
-            nsh test App.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Playground tests failed." }
-            nsh test Lighting.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Lighting tests failed." }
-            nsh test Field.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Field tests failed." }
-            nsh test Performance.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Performance tests failed." }
-            nsh test Compare.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Multi-canvas tests failed." }
-            & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-compare.ps1")
-            nsh test Workshop.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Mesh and texture tests failed." }
-            & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-workshop.ps1")
-            nsh test Twin.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Twin tests failed." }
-            nsh test Editor.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Editor tests failed." }
-            nsh test Inspect.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Inspect tests failed." }
-            nsh test Quality.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Quality tests failed." }
-            nsh test Detail.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Detail tests failed." }
-            nsh test Archive.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Archive tests failed." }
-            nsh test Render.test.tsx --target windows --headless
-            if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
-            & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")
+            $suites = "App", "Lighting", "Field", "Performance", "Compare", "Workshop",
+                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Render"
+            foreach ($suite in $suites) {
+                nsh test "$suite.test.tsx" --target windows --headless
+                if ($LASTEXITCODE) { throw "$suite tests failed." }
+            }
+            foreach ($script in "verify-compare", "verify-workshop", "verify-studio", "verify-frames") {
+                & (Join-Path $PSScriptRoot "examples/playground/scripts/$script.ps1")
+            }
+
         }
     }
     if ($LASTEXITCODE -ne 0) { throw "NSH $Action failed ($LASTEXITCODE)." }

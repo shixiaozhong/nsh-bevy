@@ -1,6 +1,6 @@
 # nsh-bevy 本地公开接口
 
-Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自的 Canvas3D 中使用。以下组件均导出对应的 `组件名Props` 类型。保留组件实例，使用 NSH signal 驱动属性。
+Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自的 Canvas3D 中使用。组件使用同名 Props 类型或直接声明的参数类型。保留组件实例，使用 NSH signal 驱动属性。
 
 | 用途 | 组件 | 相关类型 |
 | --- | --- | --- |
@@ -10,6 +10,11 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
 | 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
 | 场景参考 | Ground、Grid、Axes | 世界坐标，Y 向上 |
+| 空间标注、测量 | Html3D、Label3D、Marker3D、DistanceMeasure、AngleMeasure | Html3DProps、Label3DProps、Marker3DProps、DistanceMeasureProps、AngleMeasureProps |
+| 编辑、剖切、画质 | TransformControls、ModelNode、Camera3D | TransformValue、TransformMode、ClippingPlane、CameraEffects |
+| 调度、存档 | LOD、SceneBudget、SceneObjects | LODProps、SceneBudgetProps、SceneDocument、SceneObject |
+
+[应用实验室指南](studio.md) 包含相机 project / unproject、adjustTransform、importScene、exportScene、createSceneHistory 和以上组件的调用方式与限制。
 
 ## 接入约定
 
@@ -139,6 +144,8 @@ export function Probe() {
 运行 `.\dev.ps1 bench` 时，Rust 在同一场景上对照线性扫描和 BVH。每档先单独记录一次包含建树的 cold_us，再用 40 条固定射线核对命中成员并报告中位数和 P95。实验室测试会另行输出当前设备和画布采样，截图在 `examples/playground/.nsh/lab-*.png`。
 
 ## 本地验证
+
+Windows 上可直接运行 `.\dev.ps1 verify` 完成下列检查。该命令还覆盖应用实验室的六个场景和画布采样比对。独立源码包的验证另见[本地分发](distribution.md)。
 
 在宿主机器安装项目约定的 NSH CLI、Rust MSVC 和 Windows SDK，确认支持 DX12。从仓库根目录运行以下命令。TypeScript 命令使用可用的本地 tsc，不需要更改全局配置。
 
