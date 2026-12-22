@@ -1,5 +1,6 @@
 use crate::{device::Connection, stats::Monitor};
 use nsh_gpu::GpuWaker;
+use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 use bevy::{
@@ -39,6 +40,9 @@ pub struct Scene {
     monitor: Monitor,
     invalid: Option<String>,
     asset_failed: bool,
+    anchors: Option<Vec<crate::projection::Anchor>>,
+    projected: Option<JsonValue>,
+    anchor_error: bool,
     hover: Option<Request>,
     click: Option<Request>,
     orbit: Option<Orbit>,
@@ -111,6 +115,7 @@ impl Scene {
     fn initialize(&mut self, cx: &GpuContext<'_>) {
         let replacing = self.connection.is_some();
         self.monitor.reset_device();
+        self.projected = None;
         self.textures = default();
         self.graph = None;
         self.apps = None;
@@ -301,6 +306,19 @@ impl GpuRenderer for Scene {
                 }
                 self.recover = next;
             }
+            "anchors" => {
+                self.projected = None;
+                self.anchors = None;
+                self.anchor_error = false;
+                if let Some(v) = value.filter(|v| !v.is_null()) {
+                    match Vec::<crate::projection::Anchor>::deserialize(v) {
+                        Ok(points) if points.len() <= 256 => self.anchors = Some(points),
+                        _ => {
+                            self.anchor_error = true;
+                        }
+                    }
+                }
+            }
             "profile" => self.monitor.configure(value),
             "speed" => {
                 self.speed = value
@@ -478,6 +496,16 @@ impl GpuRenderer for Scene {
             }
         }
         if !self.loading && !self.view_dirty {
+            if std::mem::take(&mut self.anchor_error) {
+                frame.emit("fault", "标注坐标无效或超过 256 个".into());
+            }
+            if let Some(points) = &self.anchors
+                && let Some(view) = graph.project(apps.main.world_mut(), points, frame.scale())
+                && self.projected.as_ref() != Some(&view)
+            {
+                frame.emit("projected", view.clone());
+                self.projected = Some(view);
+            }
             for (kind, input) in [("hover", self.hover.take()), ("click", self.click.take())] {
                 if let Some(request) = input {
                     let pick = Instant::now();

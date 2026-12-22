@@ -20,7 +20,7 @@ pub struct Hit {
     node_name: Option<String>,
     instance_index: Option<usize>,
     position: [f32; 3],
-    distance: f32,
+    pub(crate) distance: f32,
 }
 
 impl Graph {

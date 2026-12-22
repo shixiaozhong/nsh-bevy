@@ -1,4 +1,4 @@
-import { cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
+import { View, Text, cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
 
 export type Vec2 = readonly [number, number];
@@ -300,23 +300,29 @@ const bindCamera = Symbol("bindCamera");
 /** Create once per mounted Canvas3D with createCameraController(). */
 export interface CameraController {
   focus(id: string, nodeName?: string): void;
+  project(point: Vec3): Vec3 | null;
+  unproject(point: Vec3): Vec3 | null;
   fit(): void;
   reset(): void;
-  [bindCamera](apply: (command: Command) => void): void;
+  [bindCamera](apply: (command: Command) => void, view: () => Projection | null): void;
 }
 
 export function createCameraController(): CameraController {
+  let read: () => Projection | null = () => null;
   let send: ((command: Command) => void) | undefined;
   function run(command: Command) {
     if (!send) throw new Error("相机控制器尚未绑定 Canvas3D");
     send(command);
   }
   return {
-    [bindCamera](apply) {
+    [bindCamera](apply, view) {
       if (send) throw new Error("相机控制器只能绑定一个画布");
       send = apply;
-      cleanup(() => { send = undefined; });
+      read = view;
+      cleanup(() => { send = undefined; read = () => null; });
     },
+    project: p => project(read(),p),
+    unproject: p => unproject(read(),p),
     focus: (id, node) => run({ id, node }),
     fit: () => run({}),
     reset: () => run(null),
@@ -331,9 +337,9 @@ export interface RendererState {
 }
 
 const Surface = gpuView<
-  { recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
-  { lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
->("bevy.scene", { props: ["recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["lifecycle", "synced", "stats", "rendered", "fault", "picked", "models"] });
+  { anchors: Anchor[] | null; recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
+  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
+>("bevy.scene", { props: ["anchors", "recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models"] });
 
 export interface Canvas3DProps {
   children?: JSX.Element;
@@ -357,6 +363,7 @@ export interface Canvas3DProps {
 }
 
 export function Canvas3D(props: Canvas3DProps) {
+  const overlay = createOverlay();
   const readers = signal<Reader[]>([]);
   const pointer = createPointer(props);
   let sent = new Map<number, Node>();
@@ -399,7 +406,7 @@ export function Canvas3D(props: Canvas3DProps) {
       reset: props.reset ?? 0,
       request: { seq: ++seq, node: command.node, id: command.id === undefined ? undefined : pointer.find(command.id) },
     } : null);
-  });
+  }, overlay.view);
   function focus() {
     const f = framing();
     return f && f.reset === (props.reset ?? 0) ? f.request : null;
@@ -417,10 +424,12 @@ export function Canvas3D(props: Canvas3DProps) {
 
   return (
     <Scene.Provider value={register}>
-      <Controls.Provider value={orbit.attach}>{props.children}</Controls.Provider>
+      <View class={props.class ?? "flex-1"} style={{overflow:"hidden"}}>
       <Surface
         testID={props.testID}
-        class={props.class ?? "flex-1"}
+        class="flex-1"
+        anchors={props.camera || overlay.points().length ? overlay.points() : null}
+        onProjected={v => overlay.view.set(v)}
         recover={props.recover ?? 0}
         onLifecycle={info => props.onRendererState?.(info)}
         scene={scene()}
@@ -444,6 +453,10 @@ export function Canvas3D(props: Canvas3DProps) {
         onRendered={(frame) => props.onRendered?.(frame)}
         onFault={(message) => props.onFault?.(message)}
       />
+      <Overlay.Provider value={overlay}>
+        <Controls.Provider value={orbit.attach}>{props.children}</Controls.Provider>
+      </Overlay.Provider>
+      </View>
     </Scene.Provider>
   );
 }
@@ -798,4 +811,112 @@ export function EnvironmentMap(props: EnvironmentMapProps) {
     },
   }));
   return null;
+}
+
+interface Anchor { id: number; position: Vec3; parent?: number; occlude: boolean }
+interface Projection {
+  size: Vec2;
+  matrix: number[];
+  inverse: number[];
+  labels: Record<string, Vec3>;
+}
+
+function transformPoint(m: number[], [x,y,z]: Vec3): Vec3 | null {
+  const row = (i: number) => x*m[i] + y*m[i+4] + z*m[i+8] + m[i+12];
+  const w = row(3);
+  if (!(w > 0)) return null;
+  const p: Vec3 = [row(0)/w, row(1)/w, row(2)/w];
+  return p.every(Number.isFinite) ? p : null;
+}
+
+// Logical canvas coordinates and Bevy's reverse-Z depth, not physical window pixels.
+function project(view: Projection | null, point: Vec3): Vec3 | null {
+  if (!view) return null;
+  const p = transformPoint(view.matrix, point);
+  if (!p || Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1 || p[2] < 0 || p[2] > 1) return null;
+  return [(1+p[0])*view.size[0]/2, (1-p[1])*view.size[1]/2, p[2]];
+}
+function unproject(view: Projection | null, [x,y,z]: Vec3): Vec3 | null {
+  if (!view || !(z > 0 && z <= 1)) return null;
+  return transformPoint(view.inverse, [2*x/view.size[0]-1, 1-2*y/view.size[1], z]);
+}
+
+function createOverlay() {
+  const view = signal<Projection | null>(null);
+  const entries = signal<(() => Anchor)[]>([]);
+  let next = 0;
+  function attach(props: Html3DProps) {
+    const id = ++next, parent = Parent();
+    const entry = () => ({ id, parent, position: props.position, occlude: props.occlude ?? false });
+    entries.update(list => [...list, entry]);
+    cleanup(() => entries.update(list => list.filter(e => e !== entry)));
+    return () => view()?.labels[String(id)];
+  }
+  return { view, attach, points: computed(() => entries().map(e => e())) };
+}
+const Overlay = context<ReturnType<typeof createOverlay> | undefined>(undefined);
+
+export interface Html3DProps {
+  position: Vec3;
+  offset?: Vec2;
+  occlude?: boolean;
+  distanceFactor?: number;
+  interactive?: boolean;
+  children?: JSX.Element;
+}
+export function Html3D(props: Html3DProps) {
+  const overlay = Overlay();
+  if (!overlay) throw new Error("Html3D 必须位于 Canvas3D 内");
+  const point = overlay.attach(props);
+  function style() {
+    const p = point();
+    const [x,y] = props.offset ?? [0,0];
+    const scale = p && props.distanceFactor ? Math.max(0.25, Math.min(4, props.distanceFactor/p[2])) : 1;
+    return { position: "absolute" as const, left: (p?.[0] ?? 0)+x, top: (p?.[1] ?? 0)+y,
+      display: p ? "flex" as const : "none" as const,
+      transform: "translate(-50%, -50%) scale(" + scale.toFixed(3) + ")",
+      pointerEvents: props.interactive ? "auto" as const : "none" as const };
+  }
+  return <View style={style()}>{props.children}</View>;
+}
+export interface Label3DProps extends Html3DProps { text: string }
+export function Label3D(props: Label3DProps) {
+  return <Html3D position={props.position} offset={props.offset} occlude={props.occlude} distanceFactor={props.distanceFactor}>
+    <View class="bg-card border border-border rounded-lg px-3 py-1">
+      <Text class="text-sm font-medium text-card-foreground">{props.text}</Text>
+    </View>
+  </Html3D>;
+}
+export interface Marker3DProps extends ObjectProps { color?: string; radius?: number }
+export function Marker3D(props: Marker3DProps) {
+  return <Sphere id={props.id} position={props.position} radius={props.radius ?? 0.08}
+    scale={props.scale} rotation={props.rotation} material={{color:props.color ?? "#FF563D", unlit:true}}
+    onClick={props.onClick} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} onPointerMove={props.onPointerMove} />;
+}
+
+export interface DistanceMeasureProps { start: Vec3; end: Vec3; unit?: "m"|"cm"|"mm"; color?: string }
+export interface AngleMeasureProps { start: Vec3; vertex: Vec3; end: Vec3; color?: string }
+function delta(a: Vec3,b: Vec3): Vec3 { return [a[0]-b[0],a[1]-b[1],a[2]-b[2]]; }
+export function DistanceMeasure(props: DistanceMeasureProps) {
+  const d = () => Math.hypot(...delta(props.start, props.end));
+  const center = (): Vec3 => [(props.start[0]+props.end[0])/2,(props.start[1]+props.end[1])/2,(props.start[2]+props.end[2])/2];
+  const label = () => (d()*({m:1,cm:100,mm:1000}[props.unit ?? "m"])).toFixed(2) + " " + (props.unit ?? "m");
+  return <>
+    <If when={d()>0}><Line points={[props.start,props.end]} width={0.018} color={props.color ?? "#60DCFF"} /></If>
+    <Label3D position={center()} offset={[0,-18]} text={label()} />
+  </>;
+}
+export function AngleMeasure(props: AngleMeasureProps) {
+  const a = () => delta(props.start,props.vertex), b = () => delta(props.end,props.vertex);
+  function label() {
+    const u = a(), v = b(), n = Math.hypot(...u)*Math.hypot(...v);
+    if (!n) return "角度未定义";
+    const dot = (u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/n;
+    return (Math.acos(Math.min(1, Math.max(-1, dot)))*180/Math.PI).toFixed(1)+"°";
+  }
+  return <>
+    <If when={Math.hypot(...a())>0}><Line points={[props.start,props.vertex]} width={0.018} color={props.color ?? "#FFBE66"} /></If>
+    <If when={Math.hypot(...b())>0}><Line points={[props.vertex,props.end]} width={0.018} color={props.color ?? "#FFBE66"} /></If>
+    <Label3D position={props.vertex} offset={[26,-20]} text={label()} />
+  </>;
 }

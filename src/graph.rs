@@ -486,11 +486,11 @@ struct Object {
 pub struct Graph {
     pub(crate) camera: Entity,
     eye: Vec3,
-    groups: BTreeMap<u32, Entity>,
+    pub(crate) groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
     light: Entity,
     environment: Environment,
-    root: Entity,
+    pub(crate) root: Entity,
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
     objects: BTreeMap<u32, Object>,

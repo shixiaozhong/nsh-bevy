@@ -1,0 +1,18 @@
+import { signal, View } from "nsh";
+import { Action, Choices } from "./ui";
+import { Twin } from "./Twin";
+
+export function Studio(props: { close: () => void }) {
+  const tab = signal(0);
+  return (
+    <View class="flex-1 bg-background">
+      <View class="flex-row items-center p-3 gap-4 bg-card border-b border-border">
+        <View class="w-24"><Action label="返回场景" onPress={props.close} /></View>
+        <View class="flex-1">
+          <Choices title="应用实验室" options={["数字孪生"]} value={tab()} change={i => tab.set(i)} />
+        </View>
+      </View>
+      <If when={tab() === 0}><Twin /></If>
+    </View>
+  );
+}

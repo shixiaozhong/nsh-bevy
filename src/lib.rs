@@ -14,6 +14,7 @@ mod material;
 mod model;
 mod nodes;
 mod picking;
+mod projection;
 mod renderer;
 mod stats;
 mod texture;

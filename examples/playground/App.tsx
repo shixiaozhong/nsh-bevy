@@ -5,6 +5,7 @@ import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
 import { Compare } from "./src/Compare";
 import { Field } from "./src/Field";
 import { Workshop } from "./src/Workshop";
+import { Studio } from "./src/Studio";
 import { Lab } from "./src/Lab";
 import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
@@ -22,6 +23,7 @@ function App() {
       <If when={page() === "compare"}><Compare close={home} /></If>
       <If when={page() === "viewer"}><Viewer close={home} /></If>
       <If when={page() === "workshop"}><Workshop close={home} /></If>
+      <If when={page() === "studio"}><Studio close={home} /></If>
       <If when={page() === "lab"}><Lab close={home} /></If>
       <If when={page() === "field"}><Field close={home} /></If>
       <If when={page() === "lighting"}><Lighting close={home} /></If>
@@ -121,6 +123,7 @@ function Playground(props: { open: (name: string) => void }) {
           <Choices title="转速" options={["慢速", "标准", "快速"]} value={rate()} change={(i) => rate.set(i)} />
         </If>
         <View class="flex-1" />
+        <Action label="应用实验室" onPress={() => props.open("studio")} />
         <View class="flex-row gap-2">
           <View class="flex-1"><Action label="材质工坊" onPress={() => props.open("workshop")} /></View>
           <View class="flex-1"><Action label="批量场景" onPress={() => props.open("field")} /></View>
