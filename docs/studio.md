@@ -13,3 +13,9 @@
 ## 变换编辑
 
 [变换编辑](../examples/playground/src/Editor.tsx) 将同一个 TransformValue 绑定到物体和 TransformControls。value 含 position、rotation、scale 三元组，onChange 更新预览，onCommit 结束拖动，onDragging 可暂停环绕。translate 沿投影轴移动，rotate 沿手柄方向每逻辑点旋转一度，scale 每点增减 0.01。snap 是局部单位、弧度或缩放步长，0 关闭。缩放为正。手柄在目标的父坐标系内使用，避免与相机方向平行，重叠时可用 adjustTransform 做键盘微调。Bevy 自带 TransformGizmoPlugin 需要 PrimaryWindow 和光标抓取，这里复用 NSH 的 pan 与 Bevy 变换。
+
+## 装配检查
+
+在 ModelNode 上设置 `clip={{normal:[0,0,1],offset:0}}`，保留该节点局部坐标在单位法向上的投影不大于 offset 的一侧。子级默认继承。仅适用于可读的静态三角网格和浮点属性，单个图元最多三百万索引，不支持蒙皮、形变或动态骨骼剖面。切口不封盖。调整剖面会在 CPU 重新裁剪，不建议逐帧更新。移除 clip 自动还原共享网格。Bevy 的相机近裁面影响整个视野，这里按实例裁剪并插值属性，渲染、拾取和取景共用结果。
+
+[装配检查](../examples/playground/src/Inspect.tsx) 使用零件名配置拆解位移，隔离和透视分别用 visible 与半透明材质覆盖。不同装配的层级及拆解方向需按实际模型配置。透视模式仍会拾取前方半透明零件。

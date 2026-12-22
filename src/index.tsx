@@ -501,10 +501,14 @@ interface ModelEvent {
   error?: string;
 }
 
+/** Keep dot(normalize(normal), position) <= offset in the node's local frame. */
+export interface ClippingPlane { normal: Vec3; offset: number }
+
 export interface ModelNodeProps extends TransformProps {
   name: string;
   visible?: boolean;
   highlighted?: boolean;
+  clip?: ClippingPlane;
   material?: StandardMaterialProps;
   children?: JSX.Element;
 }
@@ -520,7 +524,7 @@ export function ModelNode(props: ModelNodeProps) {
   register(() => {
     const s = props.scale;
     const m = material();
-    return { name: props.name, visible: props.visible, highlighted: props.highlighted,
+    return { name: props.name, visible: props.visible, highlighted: props.highlighted, clip: props.clip,
       position: props.position, rotation: props.rotation, scale: typeof s === "number" ? [s, s, s] : s,
       material: m ? paint(m) : undefined };
   });

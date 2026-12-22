@@ -16,6 +16,7 @@ mod nodes;
 mod picking;
 mod projection;
 mod renderer;
+mod section;
 mod stats;
 mod texture;
 

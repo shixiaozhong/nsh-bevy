@@ -11,6 +11,7 @@ pub struct Override {
     name: String,
     visible: Option<bool>,
     highlighted: Option<bool>,
+    clip: Option<crate::section::Plane>,
     position: Option<[f32; 3]>,
     rotation: Option<[f32; 3]>,
     scale: Option<[f32; 3]>,
@@ -33,6 +34,9 @@ pub fn validate(items: &[Override]) -> Result<(), String> {
         {
             return Err(format!("ModelNode 变换无效：{}", item.name));
         }
+        if let Some(plane) = &item.clip {
+            plane.equation()?;
+        }
         if let Some(material) = &item.material {
             material.validate()?;
         }
@@ -41,6 +45,7 @@ pub fn validate(items: &[Override]) -> Result<(), String> {
 }
 
 struct Primitive {
+    cut: crate::section::Cut,
     entity: Entity,
     original: Handle<StandardMaterial>,
     custom: Option<Handle<StandardMaterial>>,
@@ -79,6 +84,7 @@ impl Parts {
             for child in children(entity) {
                 if let Some(mesh) = world.get::<MeshMaterial3d<StandardMaterial>>(child) {
                     meshes.push(Primitive {
+                        cut: default(),
                         entity: child,
                         original: mesh.0.clone(),
                         custom: None,
@@ -121,6 +127,7 @@ impl Parts {
             }
         }
         let mut styles: Vec<(Option<&Paint>, bool)> = Vec::new();
+        let mut planes: Vec<Option<Vec4>> = Vec::new();
         for part in &mut self.0 {
             let item = by_name.get(part.name.as_str()).copied();
             let mut t = part.original;
@@ -145,8 +152,17 @@ impl Parts {
             let paint = item.and_then(|i| i.material.as_ref()).or(paint);
             let highlight = item.and_then(|i| i.highlighted).unwrap_or(highlight);
             styles.push((paint, highlight));
+            let plane = if let Some(clip) = item.and_then(|i| i.clip.as_ref()) {
+                Some(clip.equation()?)
+            } else {
+                part.parent
+                    .and_then(|i| planes[i])
+                    .map(|p| t.to_matrix().transpose() * p)
+            };
+            planes.push(plane);
             for mesh in &mut part.meshes {
-                if paint.is_none() && !highlight {
+                mesh.cut.apply(world, mesh.entity, plane)?;
+                if paint.is_none() && !highlight && plane.is_none() {
                     if mesh.custom.take().is_some() {
                         world
                             .entity_mut(mesh.entity)
@@ -162,6 +178,10 @@ impl Parts {
                         .ok_or("原始材质未就绪")?
                         .clone(),
                 };
+                if plane.is_some() {
+                    material.double_sided = true;
+                    material.cull_mode = None;
+                }
                 if highlight {
                     material.emissive = LinearRgba::rgb(0.34, 0.16, 0.008);
                     material.base_color =
