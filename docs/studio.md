@@ -29,3 +29,11 @@ Camera3D.effects 使用 Bevy 的 HDR、Bloom、SSAO 和 FXAA。antiAlias 可选 
 [场景调度](../examples/playground/src/Detail.tsx) 中的 LOD 接收局部 position、包围球 radius、切换距离 distance、最远距离 maxDistance 和 near、far 两个子树工厂。Bevy 的 Frustum 和 VisibilityRange 在相机更新后决定下一轮挂载。远近阈值按世界单位计算，区间左闭右开。视锥外卸载整个分支，返回后 AssetServer 异步重载，切换时可能短暂留空。半径需覆盖整个分支。LOD 与空间标注共享 256 个锚点名额。普通网格继续使用引擎的视锥剔除。
 
 每个 Canvas3D 可声明一个 SceneBudget。instances 限制批量成员，vertices 限制自定义网格顶点，models 限制 glTF 实例数，textures 限制独立贴图用途组合，不统计 glTF 内嵌图像。超限通过 onFault 拒绝新场景，修正后重试。仅收紧现有上限，不代表显存字节配额。
+
+## 存档
+
+[存档](../examples/playground/src/Archive.tsx) 通过 createSceneHistory 管理场景。点击对象选择，移动后可撤销和重做。导出 JSON 到文本框，可复制、修改并导入。示例通过 NSH Storage 的单一应用键持久化，保存会覆盖同名示例存档。
+
+SceneDocument 含初始 camera 和最多 512 个 objects。支持 box、sphere（color）和 model（宿主 assets 下的 src），每项包含唯一 id、position、rotation、正数 scale。SceneObjects 负责创建相机和物体。importScene / exportScene 校验 JSON 字段、范围与路径，长度上限 512000 字符。模型资源需另行提供。history.commit 用完整文档记录一步，默认最多 50 步。撤销后编辑清空重做分支，非法导入不改历史。current() 按只读快照使用。
+
+Bevy DynamicWorld 面向 ECS 组件。这里保存可由不同宿主重新创建的声明子集，不包括回调、环绕偏移、GPU 资源、动画进度、嵌套分组或任意 TSX。

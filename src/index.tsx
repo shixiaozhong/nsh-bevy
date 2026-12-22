@@ -1048,3 +1048,31 @@ export function LOD(props: LODProps) {
     <If when={level() === 2}>{props.far?.()}</If>
   </Group>;
 }
+
+export { importScene, exportScene, createSceneHistory, type SceneDocument, type SceneObject } from "./document";
+import type { SceneDocument } from "./document";
+
+export function SceneObjects(props: { document: SceneDocument; select?: (id:string)=>void }) {
+  return <>
+    <Camera3D position={props.document.camera} />
+    <Each of={props.document.objects}>{obj => (
+      <>
+        <If when={obj().kind === "model"}>
+          <GLTFModel id={obj().id} src={(obj() as {src:string}).src}
+            position={obj().position} rotation={obj().rotation} scale={obj().scale}
+            onClick={e=>props.select?.(e.id)} />
+        </If>
+        <If when={obj().kind === "box"}>
+          <Box id={obj().id} color={(obj() as {color:string}).color}
+            position={obj().position} rotation={obj().rotation} scale={obj().scale}
+            onClick={e=>props.select?.(e.id)} />
+        </If>
+        <If when={obj().kind === "sphere"}>
+          <Sphere id={obj().id} color={(obj() as {color:string}).color}
+            position={obj().position} rotation={obj().rotation} scale={obj().scale}
+            onClick={e=>props.select?.(e.id)} />
+        </If>
+      </>
+    )}</Each>
+  </>;
+}
