@@ -23,6 +23,8 @@ try {
         "test" {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
+            cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") dx12_recovery -- --ignored
+            if ($LASTEXITCODE -ne 0) { throw "DX12 recovery test failed." }
             nsh test App.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Playground tests failed." }
             nsh test Lighting.test.tsx --target windows --headless
@@ -31,6 +33,9 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Field tests failed." }
             nsh test Performance.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Performance tests failed." }
+            nsh test Compare.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Multi-canvas tests failed." }
+            & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-compare.ps1")
             nsh test Render.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
             & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")

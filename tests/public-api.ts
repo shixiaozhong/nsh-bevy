@@ -1,6 +1,6 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
-  type Benchmark, type PerformanceStats, type AnimationProps, type AxesProps, type BoxProps, type Camera3DProps,
+  type RendererState, type Benchmark, type PerformanceStats, type AnimationProps, type AxesProps, type BoxProps, type Camera3DProps,
   type Canvas3DProps, type DirectionalLightProps, type GLTFModelProps, type GridProps,
   type GroundProps, type GroupProps, type InstancesProps, type ModelInfo,
   type PointLightProps, type SphereProps, type SpotLightProps, type Vec3,
@@ -13,6 +13,12 @@ const camera: CameraController = createCameraController();
 const props: Canvas3DProps = {
   camera,
   renderMode: "demand",
+  recover: 0,
+  onRendererState(info: RendererState) {
+    const state: "ready" | "recovering" | "failed" | "deviceLost" = info.state;
+    const generation: number = info.generation;
+    void [state, generation];
+  },
   benchmark: { run: 1, frames: 60, warmup: 10 } satisfies Benchmark,
   onStats(stats: PerformanceStats) {
     const optional: (number | null)[] = [stats.gpuSpanMs, stats.pickUs];
@@ -60,3 +66,5 @@ const invalidBatch: InstancesProps = { shape: "unknown", positions: [] };
 const missingRun: Benchmark = { frames: 30 };
 // @ts-expect-error Unsupported frame scheduling mode.
 const invalidMode: Canvas3DProps = { renderMode: "manual" };
+// @ts-expect-error Rebuilding uses a counter to distinguish repeated requests.
+const badRecovery: Canvas3DProps = { recover: true };

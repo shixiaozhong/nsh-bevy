@@ -2,6 +2,7 @@ import { batch, mount, reduceMotion, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, Sphere, type FrameInfo } from "nsh-bevy";
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
+import { Compare } from "./src/Compare";
 import { Field } from "./src/Field";
 import { Lab } from "./src/Lab";
 import { Lighting } from "./src/Lighting";
@@ -17,6 +18,7 @@ function App() {
   return (
     <View class="flex-1">
       <If when={page() === "scene"}><Playground open={(name) => page.set(name)} /></If>
+      <If when={page() === "compare"}><Compare close={home} /></If>
       <If when={page() === "viewer"}><Viewer close={home} /></If>
       <If when={page() === "lab"}><Lab close={home} /></If>
       <If when={page() === "field"}><Field close={home} /></If>
@@ -122,7 +124,10 @@ function Playground(props: { open: (name: string) => void }) {
           <View class="flex-1"><Action label="灯光与动画" onPress={() => props.open("lighting")} /></View>
         </View>
         <View class="gap-2">
-          <Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} />
+          <View class="flex-row gap-2">
+            <View class="flex-1"><Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} /></View>
+            <View class="flex-1"><Action label="双画布对比" onPress={() => props.open("compare")} /></View>
+          </View>
           <View class="flex-row gap-2">
             <View class="flex-1"><Action label="重置场景" onPress={defaults} /></View>
             <View class="flex-1"><Action label="性能实验室" onPress={() => props.open("lab")} /></View>

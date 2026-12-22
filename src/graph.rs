@@ -162,6 +162,7 @@ pub struct SceneData {
 /// The Arc-backed position data stays in place for material and parent edits.
 #[derive(Default)]
 pub struct Snapshot {
+    interactive: bool,
     revision: u64,
     nodes: BTreeMap<u32, Node>,
 }
@@ -176,6 +177,22 @@ pub struct Update {
 }
 
 impl Snapshot {
+    // Reuse the last validated declarations, including Arc-backed arrays,
+    // without retaining any entities or GPU handles from the previous world.
+    pub fn replay(&self) -> Result<Option<Update>, String> {
+        if self.revision == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Update {
+            scene: SceneData::validate(self.nodes.values().cloned())?,
+            revision: self.revision,
+            changed: self.nodes.len(),
+            positions: 0,
+            full: true,
+            interactive: self.interactive,
+        }))
+    }
+
     pub fn update(&mut self, value: &serde_json::Value) -> Result<Update, String> {
         let revision = value["revision"].as_u64().ok_or("缺少场景序号")?;
         let base = value["base"].as_u64().ok_or("缺少基准序号")?;
@@ -221,6 +238,7 @@ impl Snapshot {
             return Err("场景超过节点上限".into());
         }
         let scene = SceneData::validate(next.values().cloned())?;
+        self.interactive = value["interactive"] == true;
         self.nodes = next;
         self.revision = revision;
         Ok(Update {
@@ -229,7 +247,7 @@ impl Snapshot {
             changed: changed.len() + removed.len(),
             positions,
             full: base == 0,
-            interactive: value["interactive"] == true,
+            interactive: self.interactive,
         })
     }
 }

@@ -123,6 +123,11 @@ impl Monitor {
             self.stop();
         }
     }
+    pub fn reset_device(&mut self) {
+        self.stop();
+        self.pick_us = None;
+        self.decode_ms = 0.;
+    }
     pub fn stop(&mut self) {
         self.remaining = 0;
         self.samples.clear();

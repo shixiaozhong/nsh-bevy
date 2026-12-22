@@ -1,10 +1,10 @@
 # nsh-bevy 本地公开接口
 
-Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，所有组件在一份 Canvas3D 中使用。以下组件均导出对应的 `组件名Props` 类型。保留组件实例，使用 NSH signal 驱动属性。
+Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自的 Canvas3D 中使用。以下组件均导出对应的 `组件名Props` 类型。保留组件实例，使用 NSH signal 驱动属性。
 
 | 用途 | 组件 | 相关类型 |
 | --- | --- | --- |
-| 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、Benchmark、PerformanceStats |
+| 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats |
 | 层级、交互 | Group | ObjectProps、TransformProps、PointerEvent3D |
 | 几何体与材质 | Box、Sphere、StandardMaterial、Instances | SolidProps、InstancesProps、StandardMaterialProps |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
@@ -18,6 +18,41 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，所有组件在一份 Can
 3. GLTFModel 的 src 相对宿主 assets。onLoad 返回节点层级与动画名，按文件内名称控制 ModelNode。模型材质覆盖仅作用于当前实例。未配置 animation 时保持静止。设置 playing 为 false 暂停，restart 递增重播，loop 为 false 时只播放一次。
 4. onRendered 的 width、height 是物理像素。count 为场景对象数，含批量成员。batchCount、instanceCount 仅统计 Instances。该事件用于场景和尺寸确认，不能据此测量每秒帧数。onFault 返回场景或设备错误，onError 用于模型加载错误。
 5. 框架数据结构、内部数字 ID、Rust 注册模块和 gpuView 属性不是调用方接口。只传递公开属性。运行期范围和默认值见[场景同步说明](architecture.md)。
+
+## 多画布和渲染恢复
+
+一个窗口内可以并排挂载多个 Canvas3D，各自需要非零的布局尺寸。使用不同的 testID，每个画布各自创建相机控制器。业务对象 id 和原生场景序号按画布隔离，可在不同画布使用相同的 id。详情见[双画布示例](../examples/playground/src/Compare.tsx)。
+
+```tsx
+import { signal } from "nsh";
+import { Box, Canvas3D, type RendererState } from "nsh-bevy";
+
+export function Preview() {
+  const recover = signal(0);
+  function status(info: RendererState) {
+    console.log(info.generation, info.state, info.message);
+  }
+  return (
+    <Canvas3D recover={recover()} onRendererState={status}
+      onFault={message => console.error(message)}>
+      <Box id="part" onClick={() => recover.update(n => n + 1)} />
+    </Canvas3D>
+  );
+}
+```
+
+示例通过点击方块演示重建。业务中请把 `recover.update(n => n + 1)` 绑定到画布外的重试按钮，避免出错后无法点击。计数从 0 开始，每次递增触发一次重建，连续修改可能合并。重置视角仍用 `reset` 或 `camera.reset()`。
+
+| RendererState.state | 处理方式 |
+| --- | --- |
+| ready | 当前一代首次完成场景提交。generation 从 1 开始，重建递增，卸载后重新挂载从 1 开始 |
+| recovering | 已开始重建，等待 ready。异步模型可能仍在加载 |
+| failed | 初始化失败或当前画布发生渲染错误。保留诊断信息，修复原因后递增 recover |
+| deviceLost | 共享设备已失效。停止对旧设备提交，不循环重试。宿主需要提供新设备，无法继续调度时须重新启动应用 |
+
+- failed 和 deviceLost 带可选 message，并继续通过 onFault 兼容已有调用方。场景参数错误、模型加载失败仍使用 onFault 或 onError，修正输入即可，无需重建设备。
+- 重建会重新应用最近通过校验的场景、相机取景、环绕状态与场景转角。glTF 重新加载，onLoad 可能再次触发。动画按声明重新开始。未处理的拾取请求和未完成的基准测量会丢弃，请递增 run 重新测量。
+- 各画布共享 NSH 设备和队列，分别持有 Bevy 世界和模型资产。多画布会增加内存与渲染负载。不同画布并发时 GPU 队列区间可能包含其他提交。
 
 ## 性能监控和基准测试
 
@@ -75,6 +110,8 @@ cargo clippy --locked --all-targets -- -D warnings
 - Lighting.test 从 GLB 中读取 Disassemble，检查播放、暂停、回到首帧、阴影、辅助线和光源切换。
 - Field.test 将阵列从 256 个扩到 10000 个，核对中心成员索引、共享材质和缩容。
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
+- Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
+- dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。
 - Render.test 覆盖 glTF 重挂载、嵌套变换、拾取、节点覆盖及相机聚焦。
 
 [截图检查脚本](../examples/playground/scripts/verify-frames.ps1)在 Windows 测试后自动运行。它只比较左侧画布采样点，检查暂停和恢复的一致性以及预期的画面变化。若调整画布比例、相机位置、片段时长或演示内容，需重新核对采样范围和测试预期。它不能证明 GPU 合批次数或帧率。
@@ -90,4 +127,4 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ## 应用边界
 
-当前验证范围为 Windows x64、DX12、单画布、本地模型和本地路径依赖。未验证跨平台后端、多个并发画布、设备丢失恢复、蒙皮和形变拾取。含纹理或外部缓冲区的 glTF 必须保留原始目录结构。尚未发布任何包。
+当前验证范围为 Windows x64、DX12、单画布及同窗双画布、本地模型和本地路径依赖。未验证跨平台后端、多窗口、真实驱动重置后宿主的自动恢复、蒙皮和形变拾取。含纹理或外部缓冲区的 glTF 必须保留原始目录结构。尚未发布任何包。

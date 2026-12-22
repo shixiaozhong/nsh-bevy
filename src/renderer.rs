@@ -1,4 +1,5 @@
-use crate::stats::Monitor;
+use crate::{device::Connection, stats::Monitor};
+use nsh_gpu::GpuWaker;
 use std::time::{Duration, Instant};
 
 use bevy::{
@@ -22,6 +23,13 @@ use crate::picking::Request;
 
 #[derive(Default)]
 pub struct Scene {
+    connection: Option<Connection>,
+    wake: Option<GpuWaker>,
+    generation: u32,
+    ready: bool,
+    recover: u64,
+    rebuild: bool,
+    fault_sent: bool,
     apps: Option<SubApps>,
     graph: Option<Graph>,
     pending: Option<Update>,
@@ -29,6 +37,7 @@ pub struct Scene {
     builder: crate::bvh::Builder,
     monitor: Monitor,
     invalid: Option<String>,
+    model_failed: bool,
     hover: Option<Request>,
     click: Option<Request>,
     orbit: Option<Orbit>,
@@ -97,8 +106,44 @@ fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
     ))
 }
 
-impl GpuRenderer for Scene {
-    fn prepare(&mut self, cx: &GpuContext<'_>) {
+impl Scene {
+    fn initialize(&mut self, cx: &GpuContext<'_>) {
+        let replacing = self.connection.is_some();
+        self.monitor.reset_device();
+        self.graph = None;
+        self.apps = None;
+        self.failure = None;
+        self.fault_sent = false;
+        self.ready = false;
+        self.rebuild = false;
+        self.last = None;
+        self.size = UVec2::ZERO;
+        self.playing = false;
+        self.loading = false;
+        if self.model_failed {
+            self.invalid = None;
+            self.model_failed = false;
+        }
+        self.hover = None;
+        self.click = None;
+        self.report = true;
+        self.generation += 1;
+        self.wake = Some(cx.waker());
+        let connection = Connection::new(cx);
+        let _active = connection.activate();
+        self.connection = Some(connection);
+        if self.connection.as_ref().unwrap().lost().is_some() {
+            return;
+        }
+        if replacing && self.pending.is_none() {
+            match self.snapshot.replay() {
+                Ok(update) => self.pending = update,
+                Err(e) => {
+                    self.failure = Some(e);
+                    return;
+                }
+            }
+        }
         let render_creation = match rendering(cx) {
             Ok(creation) => creation,
             Err(message) => {
@@ -136,6 +181,7 @@ impl GpuRenderer for Scene {
         )
         .insert_resource(ClearColor(Color::linear_rgb(0.047, 0.075, 0.135)));
         app.finish();
+        self.connection.as_ref().unwrap().install();
         app.cleanup();
         app.insert_resource(RenderErrorHandler(|error, world, _| {
             log::error!("Bevy renderer: {error:?}");
@@ -146,9 +192,43 @@ impl GpuRenderer for Scene {
         self.apps = Some(std::mem::take(app.sub_apps_mut()));
     }
 
+    fn fault(&mut self, frame: &mut GpuFrame) -> bool {
+        let connection = self.connection.as_ref().unwrap();
+        let lost = connection.lost();
+        if let Some(message) = lost.or(connection.failure()) {
+            if self.failure.as_ref() != Some(message) {
+                self.fault_sent = false;
+            }
+            self.failure = Some(message.clone());
+        }
+        let Some(message) = &self.failure else {
+            return false;
+        };
+        if !self.fault_sent {
+            self.fault_sent = true;
+            self.monitor.stop();
+            frame.emit(
+                "lifecycle",
+                serde_json::json!({
+                    "state":if lost.is_some(){"deviceLost"}else{"failed"},
+                    "generation":self.generation,"message":message
+                }),
+            );
+            frame.emit("fault", message.clone().into());
+        }
+        true
+    }
+}
+
+impl GpuRenderer for Scene {
+    fn prepare(&mut self, cx: &GpuContext<'_>) {
+        self.initialize(cx);
+    }
+
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
         match name {
             "scene" => {
+                self.model_failed = false;
                 let start = Instant::now();
                 match self.snapshot.update(value.unwrap_or(&JsonValue::Null)) {
                     Ok(data) => {
@@ -209,6 +289,16 @@ impl GpuRenderer for Scene {
                     }
                 }
             }
+            "recover" => {
+                let next = value.and_then(JsonValue::as_u64).unwrap_or_default();
+                if next != self.recover
+                    && next != 0
+                    && (self.size != UVec2::ZERO || self.failure.is_some())
+                {
+                    self.rebuild = true;
+                }
+                self.recover = next;
+            }
             "profile" => self.monitor.configure(value),
             "speed" => {
                 self.speed = value
@@ -236,10 +326,30 @@ impl GpuRenderer for Scene {
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
-        if let Some(message) = &self.failure {
-            frame.emit("fault", message.clone().into());
+        let changed = self
+            .connection
+            .as_ref()
+            .is_none_or(|c| !c.matches(frame.device()));
+        if changed || self.rebuild {
+            self.rebuild = false;
+            if !changed && self.connection.as_ref().unwrap().lost().is_some() {
+                self.fault(frame);
+                return;
+            }
+            let mut cx = GpuContext::new(frame.device(), frame.queue());
+            if let Some(wake) = self.wake.clone() {
+                cx = cx.with_waker(wake);
+            }
+            self.initialize(&cx);
+            frame.emit(
+                "lifecycle",
+                serde_json::json!({"state":"recovering","generation":self.generation}),
+            );
+        }
+        if self.fault(frame) {
             return;
         }
+        let _active = self.connection.as_ref().unwrap().activate();
         let started = Instant::now();
         let apps = self.apps.as_mut().expect("prepare initializes Bevy");
         let graph = self.graph.as_mut().expect("prepare initializes graph");
@@ -297,6 +407,7 @@ impl GpuRenderer for Scene {
                 }
                 Err(e) => {
                     self.loading = false;
+                    self.model_failed = true;
                     self.invalid = Some(e);
                     self.report = true;
                 }
@@ -321,6 +432,14 @@ impl GpuRenderer for Scene {
         self.monitor.begin_gpu(frame);
         apps.update();
         self.monitor.end_gpu(frame);
+        if let Some(error) = apps.main.world().get_resource::<Failure>() {
+            self.failure = Some(error.0.clone());
+        }
+        let connection = self.connection.as_ref().unwrap();
+        if self.failure.is_some() || connection.lost().is_some() || connection.failure().is_some() {
+            self.fault(frame);
+            return;
+        }
         self.playing = graph.playing(apps.main.world());
         if !self.loading
             && let Some(command) = self.focus.take()
@@ -347,10 +466,7 @@ impl GpuRenderer for Scene {
                 }
             }
         }
-        if self.invalid.is_none()
-            && self.view_error.is_none()
-            && !apps.main.world().contains_resource::<Failure>()
-        {
+        if self.invalid.is_none() && self.view_error.is_none() {
             let busy = self.loading || self.view_dirty || self.settle_frames > 0;
             let idle = !busy && !self.playing && self.speed == 0.;
             self.monitor
@@ -358,10 +474,7 @@ impl GpuRenderer for Scene {
         } else {
             self.monitor.stop();
         }
-        if let Some(error) = apps.main.world().get_resource::<Failure>() {
-            self.failure = Some(error.0.clone());
-            frame.emit("fault", error.0.clone().into());
-        } else if self.report || self.size != size {
+        if self.report || self.size != size {
             self.size = size;
             self.report =
                 self.settle_frames != 0 && self.invalid.is_none() && self.view_error.is_none();
@@ -371,6 +484,13 @@ impl GpuRenderer for Scene {
             if let Some(message) = self.invalid.as_ref().or(self.view_error.as_ref()) {
                 frame.emit("fault", message.clone().into());
             } else {
+                if !self.ready {
+                    self.ready = true;
+                    frame.emit(
+                        "lifecycle",
+                        serde_json::json!({"state":"ready","generation":self.generation}),
+                    );
+                }
                 frame.emit(
                     "rendered",
                     serde_json::json!({
@@ -383,3 +503,7 @@ impl GpuRenderer for Scene {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "recovery_test.rs"]
+mod recovery_test;

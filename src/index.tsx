@@ -320,10 +320,17 @@ export function createCameraController(): CameraController {
   };
 }
 
+export interface RendererState {
+  state: "ready" | "recovering" | "failed" | "deviceLost";
+  /** Counts native renderer initializations within this canvas. */
+  generation: number;
+  message?: string;
+}
+
 const Surface = gpuView<
-  { scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
-  { synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
->("bevy.scene", { props: ["scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["synced", "stats", "rendered", "fault", "picked", "models"] });
+  { recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
+  { lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
+>("bevy.scene", { props: ["recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["lifecycle", "synced", "stats", "rendered", "fault", "picked", "models"] });
 
 export interface Canvas3DProps {
   children?: JSX.Element;
@@ -334,6 +341,9 @@ export interface Canvas3DProps {
   speed?: number;
   /** Change the counter to restore the camera and the initial orientation. */
   reset?: number;
+  /** Increment to rebuild only this canvas from the last validated scene. */
+  recover?: number;
+  onRendererState?: (info: RendererState) => void;
   renderMode?: "demand" | "always";
   benchmark?: Benchmark;
   onStats?: (stats: PerformanceStats) => void;
@@ -405,6 +415,8 @@ export function Canvas3D(props: Canvas3DProps) {
       <Surface
         testID={props.testID}
         class={props.class ?? "flex-1"}
+        recover={props.recover ?? 0}
+        onLifecycle={info => props.onRendererState?.(info)}
         scene={scene()}
         profile={profile()}
         onSynced={id => { acknowledged = id; }}

@@ -5,7 +5,7 @@ import {
 } from "nsh-bevy";
 import { Action, NodeRow } from "./ui";
 
-const labels: Record<string, string> = {
+export const labels: Record<string, string> = {
   PumpSet: "离心泵组", Base: "底座", Pump: "泵壳", Inlet: "进口法兰",
   Outlet: "出口法兰", Coupling: "联轴器", Motor: "驱动电机", Fan: "风扇罩", Terminal: "接线盒",
 };

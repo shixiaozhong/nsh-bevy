@@ -31,6 +31,14 @@ export function Scene() {
 
 执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
+## 第九阶段 · 双画布与渲染恢复
+
+在仓库根目录运行 `.\dev.ps1 run`，选择“双画布对比”。装配视图和检修视图分别加载相同的泵组，各自管理相机、选中状态和节点变换。可以聚焦左侧电机、重建左侧，再收起右侧观察画布尺寸变化。默认按需渲染。
+
+使用 `Canvas3D.onRendererState` 观察每个画布的初始化次数和状态。设备仍可用时，递增 `recover` 可单独重建对应的 Bevy 世界。设备丢失后需要宿主提供可用的新设备，组件会在拿到新设备时恢复场景。详见[恢复约定](docs/api.md#多画布和渲染恢复)。
+
+`.\dev.ps1 test` 包含双画布交互与截图比对，以及隔离的 DX12 设备切换测试。可以单独运行 `cargo test --locked dx12_recovery -- --ignored`。该测试只销毁测试进程创建的离屏逻辑设备。
+
 ## 第八阶段 · 性能实验室
 
 在仓库根目录运行 `.\dev.ps1 run`，从场景控制进入“性能实验室”。选择 1 千、1 万或 5 万个实例，点击方块检查拾取，切换材质查看传输量，释放实例检查资源计数。默认按需绘制，支持持续刷新和预热 5 帧后的 30 帧测试。GPU 队列时间依赖设备时间戳能力。
@@ -205,7 +213,7 @@ Get-Content -Raw -Encoding utf8 scripts/verify-window.js | nsh test --attach=879
 
 - `Cargo.toml` 定义包名、版本、原生依赖。`nsh.json` 把公共入口 `nsh-bevy` 映射到 `src/index.tsx`。
 - `src/index.tsx` 导出组件和 TypeScript 类型，内部导入 `nsh-bevy-native`。`src/lib.rs` 注册 `bevy.scene`。
-- `src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/animation.rs` 绑定实例动画，`src/environment.rs` 管理照明和辅助几何，`src/instances.rs` 复用批量对象。`src/nodes.rs` 处理节点覆盖，`src/camera.rs` 计算取景。`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
+- `src/device.rs` 管理共享设备的错误通知。`src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/animation.rs` 绑定实例动画，`src/environment.rs` 管理照明和辅助几何，`src/instances.rs` 复用批量对象。`src/nodes.rs` 处理节点覆盖，`src/camera.rs` 计算取景。`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
 - [组件参数和设备限制](docs/architecture.md) · [示例交互设计](examples/playground/DESIGN.md)
 
-当前支持范围为 Windows DX12 单画布和本地路径依赖。未发布到远程仓库。暂未验证多画布、设备丢失恢复、Web 或移动端。
+已验证 Windows DX12 下的单画布、同窗双画布和本地路径依赖。私有仓库存放源码，尚未发布组件包。未验证显卡驱动实际重置后的宿主自动恢复、Web 或移动端。

@@ -5,6 +5,7 @@ use nsh_gpu::GpuRegistry;
 mod animation;
 mod bvh;
 mod camera;
+mod device;
 mod environment;
 mod graph;
 mod instances;
