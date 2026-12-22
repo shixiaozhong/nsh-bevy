@@ -19,3 +19,7 @@
 在 ModelNode 上设置 `clip={{normal:[0,0,1],offset:0}}`，保留该节点局部坐标在单位法向上的投影不大于 offset 的一侧。子级默认继承。仅适用于可读的静态三角网格和浮点属性，单个图元最多三百万索引，不支持蒙皮、形变或动态骨骼剖面。切口不封盖。调整剖面会在 CPU 重新裁剪，不建议逐帧更新。移除 clip 自动还原共享网格。Bevy 的相机近裁面影响整个视野，这里按实例裁剪并插值属性，渲染、拾取和取景共用结果。
 
 [装配检查](../examples/playground/src/Inspect.tsx) 使用零件名配置拆解位移，隔离和透视分别用 visible 与半透明材质覆盖。不同装配的层级及拆解方向需按实际模型配置。透视模式仍会拾取前方半透明零件。
+
+## 画质
+
+Camera3D.effects 使用 Bevy 的 HDR、Bloom、SSAO 和 FXAA。antiAlias 可选 msaa4（默认）、fxaa 或 off。toneMapping 为 none（默认）、reinhard 或 aces。bloom 为 0 到 1 的泛光强度，默认 0。ssao 默认关闭，启用时需要 fxaa 或 off 和至少 5 个着色阶段存储纹理槽位。视野外的物体不参与屏幕空间遮蔽。画质设置会增加中间纹理与 GPU 开销。未声明时维持原有默认输出。见[画质示例](../examples/playground/src/Quality.tsx)。

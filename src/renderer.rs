@@ -385,6 +385,18 @@ impl GpuRenderer for Scene {
         }
         self.settle_frames = self.settle_frames.saturating_sub(1);
         let world = apps.main.world_mut();
+        if self.pending.as_ref().is_some_and(|u| {
+            !u.scene.effects.supported(
+                frame
+                    .device()
+                    .limits()
+                    .max_storage_textures_per_shader_stage,
+            )
+        }) {
+            self.invalid = Some("当前设备不满足 SSAO 存储纹理要求".into());
+            self.pending = None;
+            self.report = true;
+        }
         let bound = if let Some(update) = self.pending.as_mut() {
             match update.scene.bind(&mut self.textures, world) {
                 Ok(true) => true,

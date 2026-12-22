@@ -15,6 +15,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_window", "bevy_render",
     "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_mesh",
     "bevy_camera", "bevy_color", "bevy_image", "bevy_shader", "bevy_material",
+    "bevy_post_process", "bevy_anti_alias",
     "bevy_gltf", "gltf_animation", "reflect_auto_register", "png", "jpeg",
 ] }
 pollster = "0.4"

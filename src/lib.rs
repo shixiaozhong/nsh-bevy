@@ -6,6 +6,7 @@ mod animation;
 mod bvh;
 mod camera;
 mod device;
+mod effects;
 mod environment;
 mod geometry;
 mod graph;

@@ -37,7 +37,7 @@ function local(props: TransformProps, parent?: number): Local {
 }
 
 type Node =
-  | { type: "camera"; position: Vec3 }
+  | { type: "camera"; position: Vec3; effects?: CameraEffects }
   | { type: "light"; position: Vec3; illuminance: number; shadows: boolean; color?: string }
   | { type: "decor"; spec: Record<string, unknown> }
   | { type: "group"; id: number; local: Local }
@@ -569,10 +569,16 @@ export function GLTFModel(props: GLTFModelProps) {
   return <Parts.Provider value={add}>{props.children}</Parts.Provider>;
 }
 
-export interface Camera3DProps { position: Vec3 }
+export interface CameraEffects {
+  antiAlias?: "msaa4" | "fxaa" | "off";
+  toneMapping?: "none" | "reinhard" | "aces";
+  bloom?: number;
+  ssao?: boolean;
+}
+export interface Camera3DProps { position: Vec3; effects?: CameraEffects }
 
 export function Camera3D(props: Camera3DProps) {
-  registerNode(() => ({ type: "camera", position: props.position }));
+  registerNode(() => ({ type: "camera", position: props.position, effects: props.effects }));
   return null;
 }
 

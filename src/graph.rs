@@ -109,6 +109,8 @@ pub struct Solid {
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Node {
     Camera {
+        #[serde(default)]
+        effects: crate::effects::Effects,
         position: [f32; 3],
     },
     Light {
@@ -153,6 +155,7 @@ struct ModelSpec {
 #[derive(Debug)]
 pub struct SceneData {
     eye: Vec3,
+    pub(crate) effects: crate::effects::Effects,
     sun: Vec3,
     illuminance: f32,
     groups: Vec<(u32, Local)>,
@@ -295,7 +298,7 @@ impl SceneData {
         Ok(cache.finish())
     }
     pub fn environment_changed(&self, graph: &Graph) -> bool {
-        self.panorama != graph.panorama
+        self.panorama != graph.panorama || self.effects != graph.effects
     }
 
     #[cfg(test)]
@@ -317,6 +320,7 @@ impl SceneData {
     }
 
     fn validate(nodes: impl IntoIterator<Item = Node>) -> Result<Self, String> {
+        let mut effects = default();
         let mut eye = None;
         let mut light = None;
         let mut decor = Vec::new();
@@ -365,7 +369,12 @@ impl SceneData {
                 }
             }
             match node {
-                Node::Camera { position } => {
+                Node::Camera {
+                    position,
+                    effects: spec,
+                } => {
+                    spec.validate()?;
+                    effects = spec;
                     if eye.replace(direction(position)?).is_some() {
                         return Err("仅支持一台相机".into());
                     }
@@ -452,6 +461,7 @@ impl SceneData {
         let (sun, illuminance, shadows, color) =
             light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100., false, Color::WHITE));
         Ok(Self {
+            effects,
             eye: eye.unwrap_or(Vec3::new(4.7, 3.7, 7.)),
             sun,
             shadows,
@@ -486,6 +496,7 @@ struct Object {
 pub struct Graph {
     pub(crate) camera: Entity,
     eye: Vec3,
+    pub(crate) effects: crate::effects::Effects,
     pub(crate) groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
     light: Entity,
@@ -542,6 +553,7 @@ impl Graph {
         let ball = meshes.add(ball);
         Self {
             camera,
+            effects: default(),
             eye: Vec3::new(4.7, 3.7, 7.),
             groups: BTreeMap::new(),
             models: BTreeMap::new(),
@@ -619,6 +631,10 @@ impl Graph {
 
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
         self.eye = scene.eye;
+        if self.effects != scene.effects {
+            scene.effects.apply(world, self.camera);
+            self.effects = scene.effects;
+        }
         self.environment.apply(world, scene.decor);
         let sun = (scene.sun, scene.illuminance, scene.shadows, scene.color);
         if self.sun != Some(sun) {
