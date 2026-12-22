@@ -1,6 +1,7 @@
 import { cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
 
+export type Vec2 = readonly [number, number];
 export type Vec3 = readonly [number, number, number];
 /** Last submitted scene snapshot. This event is not a GPU completion fence. */
 export interface FrameInfo {
@@ -41,6 +42,8 @@ type Node =
   | { type: "decor"; spec: Record<string, unknown> }
   | { type: "group"; id: number; local: Local }
   | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[]; animation?: AnimationProps }
+  | { type: "geometry"; id: number; local: Local; data: GeometryData; material: StandardMaterialProps }
+  | { type: "panorama"; spec: EnvironmentMapProps }
   | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; size: Vec3; material: StandardMaterialProps }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
@@ -369,7 +372,10 @@ export function Canvas3D(props: Canvas3DProps) {
       next.set(key, node);
       const old = base ? sent.get(key) : undefined;
       if (node === old) continue;
-      if (node.type === "batch" && old?.type === "batch" && node.positions === old.positions) {
+      if (node.type === "geometry" && old?.type === "geometry" && sameGeometry(node.data, old.data)) {
+        const { data, ...rest } = node;
+        changed.push({ key, node: rest });
+      } else if (node.type === "batch" && old?.type === "batch" && node.positions === old.positions) {
         const { positions, ...rest } = node;
         changed.push({ key, node: rest });
       } else {
@@ -622,6 +628,21 @@ export interface StandardMaterialProps {
   roughness?: number;
   opacity?: number;
   emissive?: string;
+  emissiveIntensity?: number;
+  reflectance?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  doubleSided?: boolean;
+  unlit?: boolean;
+  alphaCutoff?: number;
+  /** Relative paths inside assets. Color maps use sRGB, data maps are linear. */
+  map?: string;
+  normalMap?: string;
+  /** Green = roughness, blue = metalness. Multiplied by scalar factors. */
+  metallicRoughnessMap?: string;
+  emissiveMap?: string;
+  repeat?: Vec2;
+  offset?: Vec2;
 }
 
 export interface SolidProps extends ObjectProps {
@@ -634,7 +655,7 @@ const Material = context<((props: StandardMaterialProps) => void) | undefined>(u
 
 export function StandardMaterial(props: StandardMaterialProps) {
   const attach = Material();
-  if (!attach) throw new Error("StandardMaterial 必须位于 Box、Sphere 或 ModelNode 内");
+  if (!attach) throw new Error("StandardMaterial 必须位于 Box、Sphere、Mesh、Instances 或 ModelNode 内");
   attach(props);
   return null;
 }
@@ -655,7 +676,12 @@ function paint(m?: StandardMaterialProps, color?: string) {
   return {
     color: m?.color ?? color ?? "#FFFFFF", metalness: m?.metalness ?? 0,
     roughness: m?.roughness ?? 0.55, opacity: m?.opacity ?? 1,
-    emissive: m ? m.emissive ?? "#000000" : undefined,
+    emissive: m ? m.emissive ?? (m.emissiveMap ? "#FFFFFF" : "#000000") : undefined,
+    emissiveIntensity: m?.emissiveIntensity, reflectance: m?.reflectance,
+    clearcoat: m?.clearcoat, clearcoatRoughness: m?.clearcoatRoughness,
+    unlit: m?.unlit, doubleSided: m?.doubleSided, alphaCutoff: m?.alphaCutoff,
+    map: m?.map, normalMap: m?.normalMap, metallicRoughnessMap: m?.metallicRoughnessMap,
+    emissiveMap: m?.emissiveMap, repeat: m?.repeat, offset: m?.offset,
   };
 }
 
@@ -698,4 +724,78 @@ export function Sphere(props: SphereProps) {
     const d = (props.radius ?? 0.5) * 2;
     return [d, d, d];
   });
+}
+
+interface MeshData {
+  /** Without indices each group of three vertices forms one triangle. */
+  positions: readonly Vec3[];
+  indices?: readonly number[];
+  normals?: readonly Vec3[];
+  uvs?: readonly Vec2[];
+}
+
+export interface MeshProps extends SolidProps, MeshData {}
+
+export interface LineProps extends ObjectProps {
+  points: readonly Vec3[];
+  /** Diameter in local scene units, before applying scale. */
+  width?: number;
+  closed?: boolean;
+  color?: string;
+  opacity?: number;
+}
+
+type GeometryData =
+  | ({ kind: "mesh" } & MeshData)
+  | { kind: "line"; points: readonly Vec3[]; width: number; closed: boolean };
+
+function sameGeometry(a: GeometryData, b: GeometryData) {
+  if (a === b) return true;
+  if (a.kind === "mesh" && b.kind === "mesh") {
+    return a.positions === b.positions && a.indices === b.indices && a.uvs === b.uvs && a.normals === b.normals;
+  }
+  return a.kind === "line" && b.kind === "line" && a.points === b.points && a.width === b.width && a.closed === b.closed;
+}
+
+export function Mesh(props: MeshProps) {
+  const material = useMaterial(props);
+  const data = computed((): GeometryData => ({
+    kind: "mesh", positions: props.positions, indices: props.indices, normals: props.normals, uvs: props.uvs,
+  }));
+  registerNode((id, parent) => ({
+    type: "geometry", id, local: local(props, parent), data: data(),
+    material: paint(material(), props.color),
+  }), props);
+  return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
+}
+
+export function Line(props: LineProps) {
+  const data = computed((): GeometryData => ({
+    kind: "line", points: props.points, width: props.width ?? 0.03, closed: props.closed ?? false,
+  }));
+  registerNode((id, parent) => ({
+    type: "geometry", id, local: local(props, parent), data: data(),
+    material: paint({ color: props.color, opacity: props.opacity, unlit: true }),
+  }), props);
+  return null;
+}
+
+export interface EnvironmentMapProps {
+  /** 2:1 equirectangular .hdr, .png or .jpg in assets. */
+  src: string;
+  intensity?: number;
+  /** Y rotation in radians. */
+  rotation?: number;
+  /** Zero leaves the canvas background unchanged. */
+  brightness?: number;
+}
+
+export function EnvironmentMap(props: EnvironmentMapProps) {
+  registerNode(() => ({
+    type: "panorama", spec: {
+      src: props.src, intensity: props.intensity ?? 800, rotation: props.rotation ?? 0,
+      brightness: props.brightness ?? 0,
+    },
+  }));
+  return null;
 }

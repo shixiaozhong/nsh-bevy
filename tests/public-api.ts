@@ -1,5 +1,6 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
+  type MeshProps, type LineProps, type EnvironmentMapProps, type Vec2, type StandardMaterialProps,
   type RendererState, type Benchmark, type PerformanceStats, type AnimationProps, type AxesProps, type BoxProps, type Camera3DProps,
   type Canvas3DProps, type DirectionalLightProps, type GLTFModelProps, type GridProps,
   type GroundProps, type GroupProps, type InstancesProps, type ModelInfo,
@@ -55,7 +56,22 @@ const componentProps: [Camera3DProps, GroupProps, BoxProps, SphereProps, GridPro
   [{ position: eye }, {}, { color: "#ABCDEF" }, { radius: 1 }, {}, {}, {}, {},
     { position: eye, shadows: true }, { position: eye }, { position: eye, angle: 0.8 }];
 
-export const examples = { props, model, instances, componentProps };
+const uvs: readonly Vec2[] = [[0, 0], [1, 0], [0, 1]] as const;
+const finish: StandardMaterialProps = {
+  map: "color.png", normalMap: "normal.png", metallicRoughnessMap: "orm.png",
+  emissiveMap: "glow.png", emissiveIntensity: 2, repeat: [3, 2], offset: [0, 0],
+  clearcoat: 0.65, clearcoatRoughness: 0.2, alphaCutoff: 0.5, doubleSided: true,
+};
+const mesh: MeshProps = { positions: [[0,0,0], [1,0,0], [0,1,0]], indices: [0,1,2], uvs, material: finish };
+const line: LineProps = { points: mesh.positions, width: 0.03, closed: true, onClick: e => camera.focus(e.id) };
+const env: EnvironmentMapProps = { src: "softbox.hdr", intensity: 700, brightness: 100, rotation: Math.PI };
+export const examples = { props, model, instances, componentProps, mesh, line, env };
+// @ts-expect-error UV coordinates have two components.
+const badUV: MeshProps = { positions: mesh.positions, uvs: [eye] };
+// @ts-expect-error A path needs an ordered set of points.
+const badLine: LineProps = { width: 1 };
+// @ts-expect-error A panorama needs a source image.
+const badEnvironment: EnvironmentMapProps = { intensity: 0 };
 // @ts-expect-error Require x, y and z.
 const invalidTriplet: Vec3 = [1, 2];
 // @ts-expect-error A clip selector is required when playback is configured.

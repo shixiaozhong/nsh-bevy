@@ -19,7 +19,7 @@ pub struct Batch {
     #[serde(default, deserialize_with = "positions")]
     pub positions: Arc<[[f32; 3]]>,
     size: [f32; 3],
-    material: Paint,
+    pub(crate) material: Paint,
 }
 
 fn positions<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Arc<[[f32; 3]]>, D::Error> {

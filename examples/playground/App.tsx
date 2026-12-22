@@ -4,6 +4,7 @@ import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, Group, OrbitControls, 
 import { Cube, Equipment, Orbit, palettes, Peaks } from "./src/models";
 import { Compare } from "./src/Compare";
 import { Field } from "./src/Field";
+import { Workshop } from "./src/Workshop";
 import { Lab } from "./src/Lab";
 import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
@@ -20,6 +21,7 @@ function App() {
       <If when={page() === "scene"}><Playground open={(name) => page.set(name)} /></If>
       <If when={page() === "compare"}><Compare close={home} /></If>
       <If when={page() === "viewer"}><Viewer close={home} /></If>
+      <If when={page() === "workshop"}><Workshop close={home} /></If>
       <If when={page() === "lab"}><Lab close={home} /></If>
       <If when={page() === "field"}><Field close={home} /></If>
       <If when={page() === "lighting"}><Lighting close={home} /></If>
@@ -120,6 +122,7 @@ function Playground(props: { open: (name: string) => void }) {
         </If>
         <View class="flex-1" />
         <View class="flex-row gap-2">
+          <View class="flex-1"><Action label="材质工坊" onPress={() => props.open("workshop")} /></View>
           <View class="flex-1"><Action label="批量场景" onPress={() => props.open("field")} /></View>
           <View class="flex-1"><Action label="灯光与动画" onPress={() => props.open("lighting")} /></View>
         </View>

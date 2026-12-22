@@ -3062,6 +3062,8 @@ name = "nsh-bevy"
 version = "0.3.0"
 dependencies = [
  "bevy",
+ "half",
+ "image",
  "log",
  "nsh-core",
  "nsh-gpu",

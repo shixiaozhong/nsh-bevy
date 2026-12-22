@@ -7,6 +7,7 @@ mod bvh;
 mod camera;
 mod device;
 mod environment;
+mod geometry;
 mod graph;
 mod instances;
 mod material;
@@ -15,6 +16,7 @@ mod nodes;
 mod picking;
 mod renderer;
 mod stats;
+mod texture;
 
 #[native_module("nsh-bevy-native")]
 fn native(registry: &mut Registry) {

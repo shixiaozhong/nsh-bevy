@@ -14,7 +14,7 @@ pub struct Override {
     position: Option<[f32; 3]>,
     rotation: Option<[f32; 3]>,
     scale: Option<[f32; 3]>,
-    material: Option<Paint>,
+    pub(crate) material: Option<Paint>,
 }
 
 pub fn validate(items: &[Override]) -> Result<(), String> {

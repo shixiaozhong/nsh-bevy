@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::animation::Playback;
 use crate::camera::Framing;
 use crate::environment::{self, Decoration, Environment};
+use crate::geometry::{Draw, Geometry};
 use crate::instances::{Batch, Instances};
 use crate::model::{Model, Source};
 use crate::nodes::{self, Override};
+use crate::texture::{Cache, Panorama};
 use crate::{material::Paint, picking::Target};
 use bevy::{
     camera::{ManualTextureViewHandle, RenderTarget},
@@ -132,6 +134,10 @@ enum Node {
         nodes: Vec<Override>,
         animation: Option<Playback>,
     },
+    Geometry(Geometry),
+    Panorama {
+        spec: Panorama,
+    },
     Solid(Solid),
     Batch(Batch),
 }
@@ -155,6 +161,8 @@ pub struct SceneData {
     color: Color,
     decor: Vec<Decoration>,
     solids: Vec<Solid>,
+    geometry: Vec<Geometry>,
+    panorama: Option<Panorama>,
     batches: Vec<Batch>,
 }
 
@@ -232,6 +240,16 @@ impl Snapshot {
                     b.validate_positions()?;
                 }
             }
+            if let Node::Geometry(g) = &mut node {
+                if raw.get("data").is_none() {
+                    let Some(Node::Geometry(old)) = next.get(&key) else {
+                        return Err("缺少几何数据".into());
+                    };
+                    g.inherit(old);
+                } else {
+                    positions += g.positions();
+                }
+            }
             next.insert(key, node);
         }
         if next.len() > 1026 {
@@ -253,6 +271,33 @@ impl Snapshot {
 }
 
 impl SceneData {
+    pub fn bind(&mut self, cache: &mut Cache, world: &mut World) -> Result<bool, String> {
+        cache.begin();
+        if let Some(map) = &mut self.panorama {
+            map.bind(cache, world)?;
+        }
+        for s in &mut self.solids {
+            s.material.bind(cache, world)?;
+        }
+        for g in &mut self.geometry {
+            g.material.bind(cache, world)?;
+        }
+        for b in &mut self.batches {
+            b.material.bind(cache, world)?;
+        }
+        for model in &mut self.models {
+            for node in &mut model.nodes {
+                if let Some(paint) = &mut node.material {
+                    paint.bind(cache, world)?;
+                }
+            }
+        }
+        Ok(cache.finish())
+    }
+    pub fn environment_changed(&self, graph: &Graph) -> bool {
+        self.panorama != graph.panorama
+    }
+
     #[cfg(test)]
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
         let nodes = value.as_array().ok_or("场景必须是节点数组")?;
@@ -277,6 +322,9 @@ impl SceneData {
         let mut decor = Vec::new();
         let mut ids = BTreeSet::new();
         let mut solids = Vec::new();
+        let mut geometry = Vec::new();
+        let mut vertices = 0;
+        let mut panorama = None;
         let mut batches = Vec::new();
         let mut instance_count = 0;
         let mut groups = Vec::new();
@@ -287,6 +335,7 @@ impl SceneData {
             // parents, cycles, non-group parents and excessive nesting.
             let spatial = match &node {
                 Node::Batch(b) => Some((b.id, &b.local)),
+                Node::Geometry(g) => Some((g.id, &g.local)),
                 Node::Solid(s) => Some((s.id, &s.local)),
                 Node::Group { id, local } | Node::Model { id, local, .. } => Some((*id, local)),
                 _ => None,
@@ -374,6 +423,19 @@ impl SceneData {
                     }
                     batches.push(batch);
                 }
+                Node::Panorama { spec } => {
+                    spec.validate()?;
+                    if panorama.replace(spec).is_some() {
+                        return Err("一个画布只允许一张环境贴图".into());
+                    }
+                }
+                Node::Geometry(g) => {
+                    vertices += g.validate()?;
+                    if vertices > 300_000 {
+                        return Err("每个画布最多 300000 个自定义顶点".into());
+                    }
+                    geometry.push(g);
+                }
                 Node::Solid(solid) => {
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
                         return Err("模型位置或尺寸超出范围".into());
@@ -397,6 +459,8 @@ impl SceneData {
             decor,
             illuminance,
             solids,
+            geometry,
+            panorama,
             batches,
             groups,
             models,
@@ -430,6 +494,8 @@ pub struct Graph {
     cube: Handle<Mesh>,
     ball: Handle<Mesh>,
     objects: BTreeMap<u32, Object>,
+    geometry: BTreeMap<u32, Draw>,
+    panorama: Option<Panorama>,
     pub(crate) batches: BTreeMap<u32, Instances>,
     rotation: f32,
     sun: Option<(Vec3, f32, bool, Color)>,
@@ -441,7 +507,7 @@ impl Graph {
     }
 
     pub fn count(&self) -> usize {
-        self.objects.len() + self.models.len() + self.instance_count()
+        self.geometry.len() + self.objects.len() + self.models.len() + self.instance_count()
     }
 
     pub fn instance_count(&self) -> usize {
@@ -468,8 +534,12 @@ impl Graph {
             .spawn((Transform::default(), Visibility::default()))
             .id();
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        let cube = meshes.add(Cuboid::from_length(1.));
-        let ball = meshes.add(Sphere::new(0.5));
+        let mut cube = Mesh::from(Cuboid::from_length(1.));
+        let mut ball = Mesh::from(Sphere::new(0.5));
+        cube.generate_tangents().expect("box UVs");
+        ball.generate_tangents().expect("sphere UVs");
+        let cube = meshes.add(cube);
+        let ball = meshes.add(ball);
         Self {
             camera,
             eye: Vec3::new(4.7, 3.7, 7.),
@@ -480,6 +550,8 @@ impl Graph {
             cube,
             ball,
             objects: BTreeMap::new(),
+            geometry: default(),
+            panorama: None,
             batches: BTreeMap::new(),
             rotation: 0.,
             sun: None,
@@ -615,6 +687,15 @@ impl Graph {
         for old in old_models.into_values() {
             world.despawn(old.entity);
         }
+        Panorama::apply(world, self.camera, &mut self.panorama, scene.panorama);
+        let mut previous = std::mem::take(&mut self.geometry);
+        for item in scene.geometry {
+            let id = item.id;
+            let parent = item.local.parent(self);
+            let draw = Draw::sync(world, previous.remove(&id), parent, item);
+            self.geometry.insert(id, draw);
+        }
+        Draw::remove_all(world, previous);
         let mut prior = std::mem::take(&mut self.batches);
         for batch in scene.batches {
             let id = batch.id;
@@ -838,5 +919,40 @@ mod tests {
             .unwrap();
         assert!(empty.scene.batches.is_empty());
         assert!(snapshot.update(&patch(0, 5, &batch)).is_err());
+    }
+
+    #[test]
+    fn geometry_patch_reuses_buffers_and_removal_reclaims_assets() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let mut graph = Graph::new(&mut world);
+        let mut snapshot = Snapshot::default();
+        let mut shape = json!({"type":"geometry","id":1,"local":{},"material":solid(1)["material"],
+            "data":{"kind":"mesh","positions":[[0,0,0],[1,0,0],[0,1,0]]}});
+        let patch = |base, revision, node: &serde_json::Value| json!({"base":base,"revision":revision,"removed":[],"changed":[{"key":1,"node":node}]});
+        let scene = snapshot.update(&patch(0, 1, &shape)).unwrap();
+        assert_eq!(scene.positions, 3);
+        graph.apply(&mut world, scene.scene);
+        let handle = world.query::<&Mesh3d>().single(&world).unwrap().0.clone();
+        shape.as_object_mut().unwrap().remove("data");
+        shape["material"]["map"] = json!("example.png");
+        assert!(
+            snapshot.update(&patch(1, 2, &shape)).is_err(),
+            "missing UVs"
+        );
+        shape["material"] = solid(1)["material"].clone();
+        shape["material"]["color"] = json!("#F39534");
+        let delta = snapshot.update(&patch(1, 3, &shape)).unwrap();
+        assert_eq!(delta.positions, 0);
+        graph.apply(&mut world, delta.scene);
+        assert_eq!(world.query::<&Mesh3d>().single(&world).unwrap().0, handle);
+        let empty = snapshot
+            .update(&json!({"base":3,"revision":4,"changed":[],"removed":[1]}))
+            .unwrap();
+        graph.apply(&mut world, empty.scene);
+        assert_eq!(graph.count(), 0);
+        assert!(!world.resource::<Assets<Mesh>>().contains(handle.id()));
+        assert!(world.resource::<Assets<StandardMaterial>>().is_empty());
     }
 }

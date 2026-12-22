@@ -33,11 +33,12 @@ pub struct Scene {
     apps: Option<SubApps>,
     graph: Option<Graph>,
     pending: Option<Update>,
+    textures: crate::texture::Cache,
     snapshot: Snapshot,
     builder: crate::bvh::Builder,
     monitor: Monitor,
     invalid: Option<String>,
-    model_failed: bool,
+    asset_failed: bool,
     hover: Option<Request>,
     click: Option<Request>,
     orbit: Option<Orbit>,
@@ -110,6 +111,7 @@ impl Scene {
     fn initialize(&mut self, cx: &GpuContext<'_>) {
         let replacing = self.connection.is_some();
         self.monitor.reset_device();
+        self.textures = default();
         self.graph = None;
         self.apps = None;
         self.failure = None;
@@ -120,9 +122,9 @@ impl Scene {
         self.size = UVec2::ZERO;
         self.playing = false;
         self.loading = false;
-        if self.model_failed {
+        if self.asset_failed {
             self.invalid = None;
-            self.model_failed = false;
+            self.asset_failed = false;
         }
         self.hover = None;
         self.click = None;
@@ -228,7 +230,7 @@ impl GpuRenderer for Scene {
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
         match name {
             "scene" => {
-                self.model_failed = false;
+                self.asset_failed = false;
                 let start = Instant::now();
                 match self.snapshot.update(value.unwrap_or(&JsonValue::Null)) {
                     Ok(data) => {
@@ -365,7 +367,29 @@ impl GpuRenderer for Scene {
         }
         self.settle_frames = self.settle_frames.saturating_sub(1);
         let world = apps.main.world_mut();
-        if let Some(update) = self.pending.take() {
+        let bound = if let Some(update) = self.pending.as_mut() {
+            match update.scene.bind(&mut self.textures, world) {
+                Ok(true) => true,
+                Ok(false) => {
+                    self.settle_frames = 5;
+                    false
+                }
+                Err(message) => {
+                    self.textures = default();
+                    self.invalid = Some(message);
+                    self.asset_failed = true;
+                    self.pending = None;
+                    self.report = true;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if bound && let Some(update) = self.pending.take() {
+            if update.scene.environment_changed(graph) {
+                self.settle_frames = self.settle_frames.max(6);
+            }
             let start = Instant::now();
             let previous = graph.count();
             graph.apply(world, update.scene);
@@ -407,7 +431,7 @@ impl GpuRenderer for Scene {
                 }
                 Err(e) => {
                     self.loading = false;
-                    self.model_failed = true;
+                    self.asset_failed = true;
                     self.invalid = Some(e);
                     self.report = true;
                 }

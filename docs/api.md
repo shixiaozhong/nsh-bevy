@@ -6,9 +6,9 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | --- | --- | --- |
 | 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats |
 | 层级、交互 | Group | ObjectProps、TransformProps、PointerEvent3D |
-| 几何体与材质 | Box、Sphere、StandardMaterial、Instances | SolidProps、InstancesProps、StandardMaterialProps |
+| 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、LineProps、Vec2、InstancesProps、StandardMaterialProps |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
-| 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight | 位置用 Vec3，颜色用 #RRGGBB |
+| 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
 | 场景参考 | Ground、Grid、Axes | 世界坐标，Y 向上 |
 
 ## 接入约定
@@ -18,6 +18,52 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 3. GLTFModel 的 src 相对宿主 assets。onLoad 返回节点层级与动画名，按文件内名称控制 ModelNode。模型材质覆盖仅作用于当前实例。未配置 animation 时保持静止。设置 playing 为 false 暂停，restart 递增重播，loop 为 false 时只播放一次。
 4. onRendered 的 width、height 是物理像素。count 为场景对象数，含批量成员。batchCount、instanceCount 仅统计 Instances。该事件用于场景和尺寸确认，不能据此测量每秒帧数。onFault 返回场景或设备错误，onError 用于模型加载错误。
 5. 框架数据结构、内部数字 ID、Rust 注册模块和 gpuView 属性不是调用方接口。只传递公开属性。运行期范围和默认值见[场景同步说明](architecture.md)。
+
+## 自定义几何体与贴图
+
+以下示例使用宿主 `assets/weave.png` 和 `assets/softbox.hdr`。可以从 [playground/assets](../examples/playground/assets) 复制。沿 Z 轴看向原点时，橙色轨迹在三角形前方。
+
+```tsx
+import { Camera3D, Canvas3D, EnvironmentMap, Line, Mesh, StandardMaterial } from "nsh-bevy";
+
+export function Surface() {
+  return (
+    <Canvas3D onFault={message => console.error(message)}>
+      <Camera3D position={[0, 0, 5]} />
+      <EnvironmentMap src="softbox.hdr" intensity={680} />
+      <Mesh id="panel" positions={[[-1,-1,0], [1,-1,0], [0,1,0]]}
+        uvs={[[0,1], [1,1], [0.5,0]]} onClick={e => console.log(e.id)}>
+        <StandardMaterial map="weave.png" repeat={[2, 2]} clearcoat={0.4} />
+      </Mesh>
+      <Line id="route" points={[[-1,0,0.1], [0,0.3,0.1], [1,0,0.1]]}
+        color="#FF7429" width={0.04} onClick={e => console.log(e.id)} />
+    </Canvas3D>
+  );
+}
+```
+
+| 组件 | 输入与边界 |
+| --- | --- |
+| Mesh | positions 为 3 到 100000 个局部 Vec3。indices 是从 0 开始的三角形索引，最多 300000 项，省略则每三个连续顶点构成一个三角形。从正面观察顶点为逆时针，不接受退化三角形。 |
+| Mesh | normals 和 uvs 与 positions 等长。省略法线时生成平滑法线，硬边和 UV 接缝需复制顶点。使用贴图时必须提供 uvs，组件由 UV 和法线生成切线。 |
+| Line | points 为 2 到 8192 个局部 Vec3。closed 默认为 false，闭合时至少三个点，末尾无需重复起点。禁止相邻重合和原路折返。width 为缩放前的直径，默认 0.03，范围 0.0001 到 1000。支持 color 和 opacity，使用不受灯光影响的实体管状网格。 |
+| EnvironmentMap | 每画布至多一个。src 为宽高比 2∶1 的等距柱状全景图，最小 64 × 32。intensity 默认 800，brightness 默认 0，即仅提供光照并保留画布底色。二者范围 0 到 100000。rotation 绕 Y 轴旋转，单位弧度，默认 0。 |
+
+Mesh 和 Line 均支持 Group、变换和对象事件。每个组件计为一个对象。每画布最多 300000 个自定义顶点，包含线条展开后的顶点。局部坐标与 UV 分量绝对值不超过 10000。将数组视为只读，更新几何体请替换数组。射线按三角形判定命中，不检查纹理逐像素的透明度。
+
+### StandardMaterial 贴图与表面参数
+
+在 Box、Sphere、Mesh、Instances 和 ModelNode 上使用 `material` 或一个 `StandardMaterial` 子组件。覆盖导入的 glTF 材质时，原始网格需具备对应的 UV，使用法线贴图还需要切线。
+
+| 参数 | 说明 |
+| --- | --- |
+| map、emissiveMap | sRGB 颜色和发光贴图，分别与 color、emissive 相乘。有发光贴图时 emissive 默认白色。emissiveIntensity 默认 1，范围 0 到 1000。 |
+| normalMap、metallicRoughnessMap | 线性数据。前者为切线空间法线，后者用绿色通道乘 roughness，蓝色通道乘 metalness。需要金属效果时显式设置 metalness，默认值为 0。 |
+| repeat、offset | 四张图共用 UV 变换，先缩放后偏移。默认 [1,1] 与 [0,0]。缩放分量绝对值为 0.001 到 1000，偏移分量绝对值不超过 10000。 |
+| reflectance、clearcoat、clearcoatRoughness | 非金属反射、透明涂层强度和涂层粗糙度，范围 0 到 1，默认 0.5、0、0.5。 |
+| alphaCutoff、doubleSided、unlit | 指定 0 到 1 的阈值时使用透明裁剪。未指定时 opacity 小于 1 才开启混合。后两项分别启用双面显示和无光照着色，默认关闭。 |
+
+路径使用宿主 assets 下的相对路径和正斜杠。支持 PNG、JPG 和 JPEG，全景图还支持 Radiance HDR。宽高各不超过 4096，解码分配预算为 128 MiB。每画布最多 32 个路径与用途组合。同一张图分别作为颜色与线性数据使用会占两份。加载期间保留上一帧场景，出错查看 onFault，修正路径或参数后重新提交。详见[材质工坊](../examples/playground/src/Workshop.tsx)。
 
 ## 多画布和渲染恢复
 
@@ -110,6 +156,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - Lighting.test 从 GLB 中读取 Disassemble，检查播放、暂停、回到首帧、阴影、辅助线和光源切换。
 - Field.test 将阵列从 256 个扩到 10000 个，核对中心成员索引、共享材质和缩容。
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
+- Workshop.test 验证索引网格、贴图、环境光照、发光、轨迹和深浅主题。verify-workshop.ps1 只比较三维区域。
 - Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
 - dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。
 - Render.test 覆盖 glTF 重挂载、嵌套变换、拾取、节点覆盖及相机聚焦。
@@ -118,7 +165,7 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ## 独立工程复查
 
-在另一份 NSH 应用中通过 `nsh add --path C:/nsh-bevy` 引入包。只复制示例的 `assets/pump.glb` 作为测试数据，无需复制 Rust 文件或 TSX 实现。以下步骤可分别检查帧调度、实例隔离和场景切换。
+在另一份 NSH 应用中通过 `nsh add --path C:/nsh-bevy` 引入包。按需复制示例的 `assets/pump.glb`、`weave*.png` 和 `softbox.hdr` 作为测试数据，无需复制 Rust 文件或 TSX 实现。以下步骤可分别检查帧调度、实例隔离和场景切换。
 
 1. 生成 64 × 64 的方块阵列，使用一个 Instances。期望 count 和 instanceCount 均为 4096，batchCount 为 1。对倾斜视角要考虑前排遮挡。
 2. 卸载阵列并挂载泵组。期望 count 为 1，两个批量计数均为 0。onLoad 应返回 Disassemble 和 Inspect 两个片段。
