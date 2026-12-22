@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 function Assert-CanvasChange {
-    param([string]$Before, [string]$After, [switch]$Stable)
+    param([string]$Before, [string]$After, [switch]$Stable, [double]$Height = 1.0)
     $a = [System.Drawing.Bitmap]::new((Join-Path $PSScriptRoot "../.nsh/$Before.png"))
     try {
         $b = [System.Drawing.Bitmap]::new((Join-Path $PSScriptRoot "../.nsh/$After.png"))
@@ -12,7 +12,7 @@ function Assert-CanvasChange {
             $changes = 0
             $step = [Math]::Max(1, [int]($a.Width / 260))
             $right = [int]($a.Width * 0.71)
-            for ($y = $step; $y -lt $a.Height; $y += $step) {
+            for ($y = $step; $y -lt $a.Height * $Height; $y += $step) {
                 for ($x = $step; $x -lt $right; $x += $step) {
                     if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) {
                         $changes++
@@ -37,3 +37,7 @@ Assert-CanvasChange field-blue field-green
 Assert-CanvasChange field-green field-turn
 Assert-CanvasChange lab-result lab-empty
 Assert-CanvasChange runtime-raised runtime-lowered
+Assert-CanvasChange view-perspective view-ortho -Height 0.8
+Assert-CanvasChange view-ortho view-drag -Height 0.8 -Stable
+Assert-CanvasChange view-drag view-side -Height 0.8
+Assert-CanvasChange view-side view-focus -Height 0.8

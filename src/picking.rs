@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
     shape::{Aabb3d, RayCast3d},
 };
-use bevy_picking::mesh_picking::ray_cast::{Backfaces, ray_mesh_intersection};
+use bevy_picking::mesh_picking::ray_cast::{Backfaces, RayMeshHit, ray_mesh_intersection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -75,31 +75,102 @@ pub struct Request {
     pub y: f32,
 }
 
+#[derive(Deserialize)]
+pub struct RayRequest {
+    pub seq: u32,
+    all: bool,
+    ray: RaySource,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RaySource {
+    Screen([f32; 2]),
+    World {
+        origin: [f32; 3],
+        direction: [f32; 3],
+    },
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
     id: u32,
     node_name: Option<String>,
     instance_index: Option<usize>,
-    position: [f32; 3],
+    pub(crate) position: [f32; 3],
+    normal: [f32; 3],
+    uv: Option<[f32; 2]>,
     pub(crate) distance: f32,
 }
 
 impl Graph {
-    pub fn pick(&self, world: &mut World, request: &Request, scale: f32) -> Option<Hit> {
+    fn screen_ray(&self, world: &World, xy: [f32; 2], scale: f32) -> Option<(Ray3d, Vec3)> {
         let camera = world.get::<Camera>(self.camera)?;
         let pose = world.get::<GlobalTransform>(self.camera)?;
         let eye = pose.translation();
-        let pixel = Vec2::new(request.x, request.y) * scale;
+        let pixel = Vec2::from(xy) * scale;
         let viewport = camera.physical_viewport_size()?.as_vec2();
         if pixel.min_element() < 0. || pixel.cmpge(viewport).any() {
             return None;
         }
         let logical = pixel * camera.logical_viewport_size()? / viewport;
-        let ray = camera.viewport_to_world(pose, logical).ok()?;
+        Some((camera.viewport_to_world(pose, logical).ok()?, eye))
+    }
+
+    pub fn pick(&self, world: &mut World, request: &Request, scale: f32) -> Option<Hit> {
+        let (ray, eye) = self.screen_ray(world, [request.x, request.y], scale)?;
         let mut hit = self.cast_indexed(world, ray)?.0;
+        if !self.within_far_plane(world, &hit) {
+            return None;
+        }
         hit.distance = eye.distance(hit.position.into());
         Some(hit)
+    }
+
+    fn within_far_plane(&self, world: &World, hit: &Hit) -> bool {
+        let pose = world.get::<GlobalTransform>(self.camera).unwrap();
+        let projection = world.get::<Projection>(self.camera).unwrap();
+        (Vec3::from(hit.position) - pose.translation()).dot(*pose.forward()) <= projection.far()
+    }
+
+    pub fn raycast(&self, world: &mut World, request: &RayRequest, scale: f32) -> Vec<Hit> {
+        let source = match request.ray {
+            RaySource::Screen(xy) => self.screen_ray(world, xy, scale),
+            RaySource::World { origin, direction } => {
+                let origin = Vec3::from(origin);
+                Dir3::new(direction.into())
+                    .ok()
+                    .map(|dir| (Ray3d::new(origin, dir), origin))
+            }
+        };
+        let Some((ray, origin)) = source else {
+            return Vec::new();
+        };
+        let mut hits = if request.all {
+            let candidates = self.candidates(world, ray);
+            let mut hits = Vec::new();
+            cast_filtered::<Without<crate::instances::InstanceIndex>>(
+                world,
+                ray,
+                &candidates,
+                Some(&mut hits),
+            );
+            hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+            hits
+        } else {
+            self.cast_indexed(world, ray)
+                .map(|(h, _)| h)
+                .into_iter()
+                .collect()
+        };
+        if matches!(request.ray, RaySource::Screen(_)) {
+            hits.retain(|hit| self.within_far_plane(world, hit));
+        }
+        for hit in &mut hits {
+            hit.distance = origin.distance(hit.position.into());
+        }
+        hits
     }
 }
 
@@ -120,25 +191,34 @@ fn owner(world: &World, entity: Entity) -> Option<(u32, Option<String>)> {
 }
 
 impl Graph {
-    fn cast_indexed(&self, world: &mut World, ray: Ray3d) -> Option<(Hit, usize)> {
+    fn candidates(&self, world: &World, ray: Ray3d) -> Vec<Entity> {
         let mut candidates = Vec::new();
         for batch in self.batches.values() {
             batch.candidates(world, ray, &mut candidates);
         }
-        let hit =
-            cast_filtered::<Without<crate::instances::InstanceIndex>>(world, ray, &candidates)?;
+        candidates
+    }
+    fn cast_indexed(&self, world: &mut World, ray: Ray3d) -> Option<(Hit, usize)> {
+        let candidates = self.candidates(world, ray);
+        let hit = cast_filtered::<Without<crate::instances::InstanceIndex>>(
+            world,
+            ray,
+            &candidates,
+            None,
+        )?;
         Some((hit, candidates.len()))
     }
 }
 #[cfg(test)]
 fn cast(world: &mut World, ray: Ray3d) -> Option<Hit> {
-    cast_filtered::<()>(world, ray, &[])
+    cast_filtered::<()>(world, ray, &[], None)
 }
 
 fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
     world: &mut World,
     ray: Ray3d,
     candidates: &[Entity],
+    mut all: Option<&mut Vec<Hit>>,
 ) -> Option<Hit> {
     let mut query = world.query_filtered::<(
         Entity,
@@ -190,29 +270,46 @@ fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
             continue;
         };
         let small = small_faces.and_then(|cache| cache.0.get(&handle.id()));
-        let Some(t) = nearest(mesh, ray, &transform, small.map_or(&[], Vec::as_slice))
-            .filter(|&distance| distance < broad.max)
+        let Some(surface) = nearest(mesh, ray, &transform, small.map_or(&[], Vec::as_slice))
+            .filter(|h| h.distance < broad.max)
         else {
             continue;
         };
         let Some((id, node_name)) = owner(world, entity) else {
             continue;
         };
-        broad.max = t;
-        result = Some(Hit {
+        // World-space triangle edges also handle mirrored and non-uniform scales.
+        let normal = surface
+            .triangle
+            .map(|[a, b, c]| (b - a).cross(c - a).normalize_or_zero())
+            .unwrap_or_else(|| surface.normal.normalize_or_zero());
+        let hit = Hit {
             id,
             node_name,
             instance_index: world
                 .get::<crate::instances::InstanceIndex>(entity)
                 .map(|i| i.0),
-            position: (ray.origin + *ray.direction * t).to_array(),
-            distance: t,
-        });
+            position: ray.get_point(surface.distance).to_array(),
+            distance: surface.distance,
+            normal: normal.to_array(),
+            uv: surface.uv.map(|v| v.to_array()),
+        };
+        if let Some(hits) = &mut all {
+            hits.push(hit);
+        } else {
+            broad.max = hit.distance;
+            result = Some(hit);
+        }
     }
     result
 }
 
-fn nearest(mesh: &Mesh, ray: Ray3d, transform: &Affine3A, small: &[[Vec3; 3]]) -> Option<f32> {
+fn nearest(
+    mesh: &Mesh,
+    ray: Ray3d,
+    transform: &Affine3A,
+    small: &[[Vec3; 3]],
+) -> Option<RayMeshHit> {
     let points = mesh
         .try_attribute(Mesh::ATTRIBUTE_POSITION)
         .ok()?
@@ -224,12 +321,19 @@ fn nearest(mesh: &Mesh, ray: Ray3d, transform: &Affine3A, small: &[[Vec3; 3]]) -
         PrimitiveTopology::TriangleStrip => 3,
         _ => return None,
     };
-    let regular = match mesh.try_indices_option().ok()? {
-        Some(Indices::U16(v)) => cast_lists(ray, transform, points, Some(v), passes),
-        Some(Indices::U32(v)) => cast_lists(ray, transform, points, Some(v), passes),
-        None => cast_lists::<u32>(ray, transform, points, None, passes),
+    let uvs = mesh
+        .try_attribute(Mesh::ATTRIBUTE_UV_0)
+        .ok()
+        .and_then(|v| match v {
+            bevy::mesh::VertexAttributeValues::Float32x2(data) => Some(data.as_slice()),
+            _ => None,
+        })
+        .filter(|v| v.len() == points.len());
+    let mut best = match mesh.try_indices_option().ok()? {
+        Some(Indices::U16(v)) => cast_lists(ray, transform, points, Some(v), passes, uvs),
+        Some(Indices::U32(v)) => cast_lists(ray, transform, points, Some(v), passes, uvs),
+        None => cast_lists::<u32>(ray, transform, points, None, passes, uvs),
     };
-    let mut best = regular.unwrap_or(f32::INFINITY);
     for &[a, b, c] in small {
         let u = b - a;
         let v = c - a;
@@ -241,11 +345,12 @@ fn nearest(mesh: &Mesh, ray: Ray3d, transform: &Affine3A, small: &[[Vec3; 3]]) -
             * Affine3A::from_scale_rotation_translation(Vec3::splat(unit), Quat::IDENTITY, a);
         if let Some(hit) =
             ray_mesh_intersection::<u32>(ray, &pose, &points, None, None, None, Backfaces::Include)
+            && best.as_ref().is_none_or(|b| hit.distance < b.distance)
         {
-            best = best.min(hit.distance);
+            best = Some(hit);
         }
     }
-    best.is_finite().then_some(best)
+    best
 }
 
 fn cast_lists<I: Copy + TryInto<usize>>(
@@ -254,7 +359,8 @@ fn cast_lists<I: Copy + TryInto<usize>>(
     points: &[[f32; 3]],
     indices: Option<&[I]>,
     passes: usize,
-) -> Option<f32> {
+    uvs: Option<&[[f32; 2]]>,
+) -> Option<RayMeshHit> {
     fn triples<T>(data: &[T], start: usize) -> Option<&[T]> {
         let tail = data.get(start..)?;
         (tail.len() >= 3).then_some(tail.as_chunks::<3>().0.as_flattened())
@@ -272,12 +378,24 @@ fn cast_lists<I: Copy + TryInto<usize>>(
                 vertices,
                 None,
                 list,
-                None,
+                if indices.is_some() {
+                    uvs
+                } else {
+                    uvs.and_then(|v| v.get(start..))
+                },
                 Backfaces::Include,
             )
-            .map(|hit| hit.distance)
+            .map(|mut hit| {
+                if passes == 3
+                    && (start + 3 * hit.triangle_index.unwrap_or(0)) % 2 == 1
+                    && let Some(triangle) = &mut hit.triangle
+                {
+                    triangle.swap(0, 1);
+                }
+                hit
+            })
         })
-        .min_by(f32::total_cmp)
+        .min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
 #[cfg(test)]
@@ -415,7 +533,12 @@ mod tests {
             for (x, y) in [(0.2, 0.2), (0.8, 0.8), (1.2, 0.2)] {
                 for dir in [Dir3::Z, Dir3::NEG_Z] {
                     let ray = Ray3d::new(Vec3::new(x, y, -dir.z), dir);
-                    assert_eq!(nearest(&mesh, ray, &Affine3A::IDENTITY, &[]), Some(1.));
+                    assert_eq!(
+                        nearest(&mesh, ray, &Affine3A::IDENTITY, &[])
+                            .unwrap()
+                            .distance,
+                        1.
+                    );
                 }
             }
         }
@@ -450,6 +573,31 @@ mod tests {
             }
         }
         (world, graph)
+    }
+
+    #[test]
+    fn public_rays_sort_instance_hits_and_normalize_direction() {
+        let (mut world, graph) = field(3);
+        let mut request = RayRequest {
+            seq: 1,
+            all: true,
+            ray: RaySource::World {
+                origin: [4., 0., 0.],
+                direction: [-2., 0., 0.],
+            },
+        };
+        let hits = graph.raycast(&mut world, &request, 1.);
+        assert_eq!(
+            hits.iter().map(|h| h.instance_index).collect::<Vec<_>>(),
+            [Some(2), Some(1), Some(0)]
+        );
+        assert!((hits[0].distance - 1.6).abs() < 0.001);
+        assert_eq!(hits[0].normal, Vec3::X.to_array());
+        assert!(hits[0].uv.is_some());
+        request.all = false;
+        let nearest = graph.raycast(&mut world, &request, 2.);
+        assert_eq!(nearest.len(), 1);
+        assert_eq!(nearest[0].instance_index, Some(2));
     }
 
     #[test]

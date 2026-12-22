@@ -39,6 +39,13 @@ export function Scene() {
 
 `.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
+## 第十二阶段 · 相机与交互
+
+运行 `.\dev.ps1 run`，进入“应用实验室 → 变换编辑”。在透视、正交、正面之间切换，选择“移动”后抓住蓝色零件沿屏幕平面拖动。拖动背景仍能旋转相机。需要精确调整时使用轴手柄或侧栏微调。
+
+- [相机、指针与射线查询](docs/api.md#相机指针与射线查询) 介绍相机过渡、指针捕获、拖拽和按距离查询命中。
+- [变换编辑示例](examples/playground/src/Editor.tsx) 和 [射线查询示例](examples/playground/fixtures/Navigation.tsx) 展示如何把这些能力接到应用中。
+
 ## 第十一阶段 · 场景运行时
 
 运行 `.\dev.ps1 run`，进入“应用实验室 → 运行时”。启动转子后，`useFrame` 按 NSH 帧间隔驱动转动。升降护罩时，两个独立对象只需提交一次目标变换，由 Bevy 完成补间。暂停、复位或切换页面可观察订阅的生命周期。

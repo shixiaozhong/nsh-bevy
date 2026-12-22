@@ -29,6 +29,23 @@ function drive() {
   return useFrame(({ delta }) => rotor.current?.rotateY(delta));
 }
 const camera: CameraController = createCameraController();
+const orthographic = { position: eye, projection: "orthographic", height: 6, near: 0, far: 200,
+  transition: { durationMs: 400 } } satisfies Camera3DProps;
+const draggable: BoxProps = {
+  onPointerDown(e) { e.setPointerCapture(); },
+  onDrag(e) { rotor.current?.setTransform({ position: e.dragDelta }); },
+  onPointerUp(e) { e.releasePointerCapture(); },
+  onDoubleClick(e) { camera.focus(e.id); },
+  onWheel(e) { if (e.wheelDelta) e.stopPropagation(); },
+};
+async function queryScene() {
+  const first = await camera.raycast([125, 200]);
+  const hits = await camera.raycastAll({ origin: eye, direction: [0, 0, -1] });
+  const uv: Vec2 | undefined = first?.uv;
+  // @ts-expect-error World rays require a direction.
+  await camera.raycast({ origin: eye });
+  return [hits[0]?.normal, uv];
+}
 const props: Canvas3DProps = {
   camera,
   renderMode: "demand",

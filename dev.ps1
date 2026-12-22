@@ -46,7 +46,7 @@ try {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") dx12_recovery -- --ignored
             if ($LASTEXITCODE -ne 0) { throw "DX12 recovery test failed." }
             $suites = "App", "Lighting", "Field", "Performance", "Compare", "Workshop",
-                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Runtime", "Render"
+                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Runtime", "Navigation", "Render"
             foreach ($suite in $suites) {
                 nsh test "$suite.test.tsx" --target windows --headless
                 if ($LASTEXITCODE) { throw "$suite tests failed." }

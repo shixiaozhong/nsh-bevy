@@ -30,12 +30,13 @@ pub(crate) struct Active(pub bool);
 pub(crate) fn sync(
     world: &mut World,
     entity: Entity,
-    parent: Entity,
+    parent: impl Into<Option<Entity>>,
     to: Transform,
     transition: Option<Transition>,
 ) {
     let mut node = world.entity_mut(entity);
-    let same_parent = node.get::<ChildOf>().map(ChildOf::parent) == Some(parent);
+    let parent = parent.into();
+    let same_parent = node.get::<ChildOf>().map(ChildOf::parent) == parent;
     if same_parent {
         // An unrelated scene patch can replay the target while the displayed pose
         // is still between endpoints. It must not restart or finish the tween.
@@ -65,7 +66,7 @@ pub(crate) fn sync(
                 return;
             }
         }
-    } else {
+    } else if let Some(parent) = parent {
         node.insert(ChildOf(parent));
     }
     node.remove::<Tween>().insert(to);

@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::animation::Playback;
-use crate::camera::Framing;
+use crate::camera::{Framing, Lens};
 use crate::environment::{self, Decoration, Environment};
 use crate::geometry::{Draw, Geometry};
 use crate::instances::{Batch, Instances};
@@ -61,6 +61,10 @@ pub struct Orbit {
 }
 
 impl Orbit {
+    pub fn moved(&self) -> bool {
+        self.yaw != 0. || self.pitch != 0. || self.zoom != 0. || self.pan != [0.; 2]
+    }
+
     pub fn pose(&self, eye: Vec3) -> Result<Transform, String> {
         let target = Vec3::from(self.target);
         let delta = eye - target;
@@ -113,6 +117,8 @@ enum Node {
         spec: Budget,
     },
     Camera {
+        #[serde(default)]
+        lens: Lens,
         #[serde(default)]
         effects: crate::effects::Effects,
         position: [f32; 3],
@@ -168,6 +174,7 @@ struct Budget {
 #[derive(Debug)]
 pub struct SceneData {
     textures: usize,
+    lens: Lens,
     eye: Vec3,
     pub(crate) effects: crate::effects::Effects,
     sun: Vec3,
@@ -337,6 +344,7 @@ impl SceneData {
     fn validate(nodes: impl IntoIterator<Item = Node>) -> Result<Self, String> {
         let mut budget = None;
         let mut effects = default();
+        let mut lens = Lens::default();
         let mut eye = None;
         let mut light = None;
         let mut decor = Vec::new();
@@ -398,8 +406,11 @@ impl SceneData {
                 }
                 Node::Camera {
                     position,
+                    lens: camera_lens,
                     effects: spec,
                 } => {
+                    camera_lens.validate()?;
+                    lens = camera_lens;
                     spec.validate()?;
                     effects = spec;
                     if eye.replace(direction(position)?).is_some() {
@@ -501,6 +512,7 @@ impl SceneData {
             light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100., false, Color::WHITE));
         Ok(Self {
             effects,
+            lens,
             textures: budget.textures.unwrap_or(32).min(32),
             eye: eye.unwrap_or(Vec3::new(4.7, 3.7, 7.)),
             sun,
@@ -535,6 +547,8 @@ struct Object {
 
 pub struct Graph {
     pub(crate) camera: Entity,
+    lens: Lens,
+    applied_lens: Option<(Lens, Option<f32>, f32)>,
     eye: Vec3,
     pub(crate) effects: crate::effects::Effects,
     pub(crate) groups: BTreeMap<u32, Entity>,
@@ -593,6 +607,8 @@ impl Graph {
         let ball = meshes.add(ball);
         Self {
             camera,
+            lens: default(),
+            applied_lens: None,
             effects: default(),
             eye: Vec3::new(4.7, 3.7, 7.),
             groups: BTreeMap::new(),
@@ -633,10 +649,11 @@ impl Graph {
     }
 
     pub fn set_view(
-        &self,
+        &mut self,
         world: &mut World,
         orbit: Option<&Orbit>,
         framing: Option<Framing>,
+        gesture: bool,
     ) -> Result<(), String> {
         let (eye, target) = if let Some(f) = framing {
             let initial = orbit.map_or(Vec3::ZERO, |o| o.target.into());
@@ -655,7 +672,26 @@ impl Graph {
             .pose(eye)?,
             None => Transform::from_translation(eye).looking_at(target, Vec3::Y),
         };
-        world.entity_mut(self.camera).insert(transform);
+        let transition = self
+            .applied_lens
+            .and(self.lens.transition)
+            .filter(|_| !gesture);
+        let zoom = orbit.filter(|_| self.lens.orthographic).map_or(1., |o| {
+            let distance = eye.distance(target);
+            (distance * o.zoom.exp()).clamp(o.min_distance, o.max_distance) / distance
+        });
+        let key = (
+            self.lens,
+            framing.filter(|_| self.lens.orthographic).map(|f| f.height),
+            zoom,
+        );
+        if self.applied_lens != Some(key) {
+            world
+                .entity_mut(self.camera)
+                .insert(self.lens.projection(framing, zoom));
+            self.applied_lens = Some(key);
+        }
+        crate::tween::sync(world, self.camera, None, transform, transition);
         Ok(())
     }
 
@@ -671,6 +707,7 @@ impl Graph {
 
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
         self.eye = scene.eye;
+        self.lens = scene.lens;
         if self.effects != scene.effects {
             scene.effects.apply(world, self.camera);
             self.effects = scene.effects;

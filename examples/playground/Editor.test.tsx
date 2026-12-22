@@ -19,4 +19,14 @@ test("变换编辑", async () => {
   await app.waitFor("缩放   1.00   1.00   0.90");
   await app.press("关闭吸附"); await app.press("还原变换");
   await app.waitFor("位置   0.00   0.00   0.00");
+  await app.press("移动");
+  await app.press("正交");
+  await shot("orthographic");
+  await app.press("正面");
+  await app.setColorScheme("dark");
+  await shot("front");
+  await app.drag("editor-view", {x: 90, y: -40});
+  await app.waitFor("平面移动完成");
+  if (app.texts().includes("位置   0.00   0.00   0.00")) throw new Error("平面拖动未移动零件");
+  await shot("slide");
 });

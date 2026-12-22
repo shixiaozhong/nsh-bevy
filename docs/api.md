@@ -4,7 +4,7 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 
 | 用途 | 组件 | 相关类型 |
 | --- | --- | --- |
-| 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats |
+| 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats、Raycaster、RayInput、RayHit |
 | 层级、交互 | Group | ObjectProps、TransformProps、PointerEvent3D |
 | 场景运行时 | createObjectRef、useScene、useFrame | ObjectRef、ObjectHandle、SceneRuntime、FrameState、Transition |
 | 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、LineProps、Vec2、InstancesProps、StandardMaterialProps |
@@ -66,6 +66,46 @@ export function Scene() {
 - `useFrame(({ delta, elapsed, scene }) => { ... })` 返回停止函数，组件卸载时自动停止。每个画布共享一个 NSH 显示帧时钟，时间单位为秒。首帧 delta 为 0，最后一个订阅停止后时钟重置。订阅期间会持续请求 NSH 动画帧，按需渲染的画布在场景更新时才需要重绘。回调不代表 GPU 提交或完成。
 - `animateTo(patch, { durationMs, easing })` 接受 1 至 60000 的整数毫秒，默认 `cubicInOut`，也可选 `linear`。Bevy 在渲染端插值局部变换，旋转通过四元数插值。连续整圈旋转可使用 `rotateY`。
 - 每个对象同一时间有一个变换目标。中途改动画目标会从当前显示姿态重新开始。直接写入或复位会停止该对象的补间。要独立执行多种运动，可像示例一样嵌套 Group。缩放跨正负号、重新挂载和画布重建时直接应用目标，避免经过零缩放或重放过期动画。
+
+## 相机、指针与射线查询
+
+在组件初始化时创建一次 `const camera = createCameraController()`，绑定给 `Canvas3D`。相机、轨道控制和渲染目标属于各自的画布。
+
+```tsx
+<Canvas3D camera={camera}>
+  <Camera3D position={[0, 0, 6]} projection="orthographic" height={5}
+    near={0.1} far={200} transition={{ durationMs: 420 }} />
+  <OrbitControls />
+  <Box id="housing" onDoubleClick={e => camera.focus(e.id)} />
+</Canvas3D>
+```
+
+| Camera3D 属性 | 约定 |
+| --- | --- |
+| projection | 默认 perspective。orthographic 使用固定垂直跨度，横向范围随视口宽高比变化 |
+| fov | 透视相机的垂直视场角，弧度，默认 π/4，范围 [0.001, π) |
+| height | 正交相机初始视野高度，世界单位，默认 6，范围 0.001 至 100000 |
+| near、far | 透视默认 0.1 和 1000，正交默认 0 和 1000。near 非负且小于 far，透视 near 必须大于 0。透视远距沿用 Bevy 的视锥剔除规则 |
+| transition | 初始位姿直接生效。此后修改位置或执行取景时可用和 animateTo 相同的时间与缓动参数。投影参数即时更新，轨道拖动直接控制相机 |
+
+### 查询命中
+
+`useScene()` 和相机控制器提供相同的异步查询。在场景就绪后调用。画布查询使用左上角为原点的逻辑坐标，位置可通过 `camera.project(point)` 获取。世界射线的方向无需归一化，但不能为零。
+
+```ts
+const first = await camera.raycast([120, 80]);
+const hits = await camera.raycastAll({ origin: [0, 0, 8], direction: [0, 0, -1] });
+```
+
+- `raycast` 返回最近的 `RayHit` 或 `null`，`raycastAll` 沿射线从近到远返回每个命中网格的最近交点，未命中返回空数组。同一 glTF 实例内多个图元可能共享业务 ID。世界射线可查询视口外的对象。
+- 命中包含 `id`、世界坐标 `position`、世界空间三角面法线 `normal`、`distance`，以及可用时的 `uv`、`nodeName`、`instanceIndex`。画布查询距离从相机位置起算，世界射线从 origin 起算。没有 UV 或经过微小三角形兼容路径时 UV 可缺省。仍按静态 CPU 网格拾取。
+- 同一画布最多同时等待 128 个查询，包含内部手势查询。超限、无效输入、画布卸载或渲染错误会拒绝等待中的请求。加载时可能需要等待后续帧。请处理 Promise 拒绝，避免在逐帧回调中无界排队。
+
+### 对象事件
+
+- `onPointerDown`、`onPointerUp` 对应桌面主键，`onDoubleClick` 依据 NSH 的连续点击次数，第二次点击仍触发 `onClick`。右键用 `onContextMenu`。滚轮用 `onWheel`，事件含 `wheelDelta` 和 `wheelMode`，在处理函数中调用 `stopPropagation()` 可阻止当前滚轮操作继续控制轨道相机。
+- 在 `onPointerDown` 中调用 `e.setPointerCapture()` 使后续移动和释放交给当前节点。调用 `e.releasePointerCapture()` 可提前解除，主键释放和对象卸载也会结束捕获。捕获范围是画布接收到的单鼠标事件。
+- 注册 `onDragStart`、`onDrag` 或 `onDragEnd` 可自动捕获。移动超过 4 个逻辑点开始拖拽，抑制点击和相机旋转。捕获期间 `position` 是按下时的命中点，`screen` 是当前逻辑坐标，`dragDelta` 为从起点累计的世界位移，平面平行于按下时的视口。用初始位置加累计位移，存在父级变换时先换算到父坐标系。
 
 ## 自定义几何体与贴图
 
@@ -207,6 +247,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - Field.test 将阵列从 256 个扩到 10000 个，核对中心成员索引、共享材质和缩容。
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
 - Runtime.test 验证帧订阅、按 ID 查询、原生补间、批量写入、恢复最新声明和旧句柄失效。verify-frames.ps1 对比暂停后护罩升降的画布采样。
+- Navigation.test 验证两种投影、画布和世界射线、多个并发请求、事件冒泡、右键、越过零件边缘的拖拽和相机聚焦。截图脚本检查捕获时相机保持不动。
 - Workshop.test 验证索引网格、贴图、环境光照、发光、轨迹和深浅主题。verify-workshop.ps1 只比较三维区域。
 - Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
 - dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。

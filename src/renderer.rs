@@ -44,10 +44,13 @@ pub struct Scene {
     anchor_error: bool,
     hover: Option<Request>,
     click: Option<Request>,
+    rays: Vec<crate::picking::RayRequest>,
+    ray_error: bool,
     orbit: Option<Orbit>,
     focus: Option<Focus>,
     framing: Option<Framing>,
     view_dirty: bool,
+    gesture: bool,
     view_error: Option<String>,
     loading: bool,
     report: bool,
@@ -258,6 +261,18 @@ impl GpuRenderer for Scene {
                 }
                 self.report = true;
             }
+            "rays" => {
+                self.ray_error = false;
+                match serde_json::from_value::<Vec<crate::picking::RayRequest>>(
+                    value.cloned().unwrap_or_default(),
+                ) {
+                    Ok(rays) if rays.len() <= 128 => self.rays = rays,
+                    _ => {
+                        self.rays.clear();
+                        self.ray_error = true;
+                    }
+                }
+            }
             "hover" | "click" => {
                 let request = value.filter(|v| !v.is_null()).and_then(|v| {
                     match serde_json::from_value(v.clone()) {
@@ -291,6 +306,7 @@ impl GpuRenderer for Scene {
             "orbit" => {
                 match serde_json::from_value::<Option<Orbit>>(value.cloned().unwrap_or_default()) {
                     Ok(orbit) => {
+                        self.gesture = orbit.as_ref().is_some_and(Orbit::moved);
                         self.orbit = orbit;
                         self.view_dirty = true;
                         if self.view_error.take().is_some() {
@@ -450,7 +466,12 @@ impl GpuRenderer for Scene {
         if self.view_dirty {
             self.view_dirty = false;
             self.view_error = graph
-                .set_view(world, self.orbit.as_ref(), self.framing)
+                .set_view(
+                    world,
+                    self.orbit.as_ref(),
+                    self.framing,
+                    std::mem::take(&mut self.gesture),
+                )
                 .err();
             if self.view_error.is_some() {
                 self.report = true;
@@ -528,6 +549,20 @@ impl GpuRenderer for Scene {
             {
                 frame.emit("projected", view.clone());
                 self.projected = Some(view);
+            }
+            if std::mem::take(&mut self.ray_error) {
+                frame.emit("fault", "无效的射线请求，每批最多 128 条".into());
+            }
+            if !self.rays.is_empty() {
+                let results: Vec<_> = self
+                    .rays
+                    .drain(..)
+                    .map(|request| {
+                        let hits = graph.raycast(apps.main.world_mut(), &request, frame.scale());
+                        serde_json::json!({"seq":request.seq, "hits":hits})
+                    })
+                    .collect();
+                frame.emit("rays", results.into());
             }
             for (kind, input) in [("hover", self.hover.take()), ("click", self.click.take())] {
                 if let Some(request) = input {

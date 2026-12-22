@@ -68,6 +68,10 @@ Group、Box、Sphere、Mesh、Line、Instances、GLTFModel 的 position 默认�
 
 ## 拾取与事件
 
+视口查询使用 Bevy Camera.viewport_to_world，正交投影由 OrthographicProjection 和 FixedVertical 控制。相机过渡复用已有 Tween，切换投影时直接替换 Projection。正交模式下遮挡判断沿相机前向比较深度。取景时根据可见包围盒和视口比例计算正交高度。
+
+公共射线和手势查询共用带序号的请求数组，NSH 合并属性时保留未确认的请求。原生端在世界变换更新后按批返回结果。最近命中沿用距离裁剪，查询全部命中时保留各网格最近的交点再排序。世界三角形和 UV 取自 bevy_picking。NSH 提供窗口输入和逻辑坐标，TSX 维护组件冒泡、按下时的投影快照与捕获对象。NSH 在超过按压阈值时可能提前结束 press，捕获持续到鼠标真正释放。
+
 - 在 Box、Sphere、GLTFModel 或 Group 设置字符串 `id`。省略时回调使用内部编号的字符串，仅在本次挂载期间有效。内部编号独立于业务 ID，节点卸载后丢弃迟到的命中。
 - `onClick`、`onPointerMove` 从叶节点沿 Group 向上传递。`onPointerEnter`、`onPointerLeave` 仅通知新进入或刚离开的那段路径。同组内切换零件不会重复触发组的移入移出。`stopPropagation()` 仅作用于当前事件。点击背景时调用 Canvas3D 的 `onPointerMissed()`，不会穿过没有回调的实体。
 - 事件中的 `id` 指命中对象，`currentTargetId` 指当前处理者，`position` 是世界坐标三元组，`distance` 是到相机的世界距离。glTF 中的网格归属对应的 GLTFModel 实例，`nodeName` 取最近的具名父节点，可能为空或重复。离开事件沿用最后一次命中。

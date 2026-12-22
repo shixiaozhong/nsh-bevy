@@ -98,7 +98,9 @@ impl Graph {
                         },
                         scale,
                     )
-                    .is_some_and(|h| h.distance + 0.002 < distance)
+                    .is_some_and(|h| {
+                        (position - Vec3::from(h.position)).dot(*pose.forward()) > 0.002
+                    })
             {
                 continue;
             }

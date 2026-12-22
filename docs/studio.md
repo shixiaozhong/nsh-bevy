@@ -12,6 +12,8 @@
 
 ## 变换编辑
 
+“透视”和“正交”保留同一初始观察方向，“正面”切换至沿负 Z 轴观察的正交相机。移动模式可直接拖动零件，按开始时的视平面计算世界位移。此操作是自由移动，吸附用于轴手柄和微调。投影长度不足 8 个逻辑点的轴会临时隐藏，以免挡住零件中心。
+
 [变换编辑](../examples/playground/src/Editor.tsx) 将同一个 TransformValue 绑定到物体和 TransformControls。value 含 position、rotation、scale 三元组，onChange 更新预览，onCommit 结束拖动，onDragging 可暂停环绕。translate 沿投影轴移动，rotate 沿手柄方向每逻辑点旋转一度，scale 每点增减 0.01。snap 是局部单位、弧度或缩放步长，0 关闭。缩放为正。手柄在目标的父坐标系内使用，避免与相机方向平行，重叠时可用 adjustTransform 做键盘微调。Bevy 自带 TransformGizmoPlugin 需要 PrimaryWindow 和光标抓取，这里复用 NSH 的 pan 与 Bevy 变换。
 
 ## 装配检查

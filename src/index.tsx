@@ -1,6 +1,8 @@
 import { AnimatedValue, View, Text, cleanup, computed, context, gpuView, signal, type JSX, type MouseEvent, type PressEvent, type WheelEvent } from "nsh";
 import "nsh-bevy-native";
-import { createRuntime, Runtime, transformValue, type ObjectRef } from "./runtime";
+import { createRuntime, Runtime, transformValue, type ObjectRef, type Transition } from "./runtime";
+import { createRaycaster, publicHit, type Hit, type Raycaster, type RayHit, type RayRequest, type RayResult } from "./raycast";
+export type { RayInput, RayHit, Raycaster } from "./raycast";
 export { createObjectRef, useFrame, useScene, type ObjectHandle, type ObjectRef,
   type SceneRuntime, type FrameState, type Transition } from "./runtime";
 
@@ -36,7 +38,7 @@ function local(props: TransformProps, parent?: number): Local {
 
 type Node =
   | { type:"budget"; spec: SceneBudgetProps }
-  | { type: "camera"; position: Vec3; effects?: CameraEffects }
+  | { type: "camera"; position: Vec3; effects?: CameraEffects; lens: Omit<Camera3DProps, "position" | "effects" | "projection"> & { orthographic: boolean } }
   | { type: "light"; position: Vec3; illuminance: number; shadows: boolean; color?: string }
   | { type: "decor"; spec: Record<string, unknown> }
   | { type: "group"; id: number; local: Local }
@@ -164,16 +166,15 @@ function createOrbit(reset: () => number) {
   return { attach, view, move, wheel, clear, reset: () => { clear(); write(initial()); } };
 }
 
-export interface PointerEvent3D {
-  /** The leaf object and the object handling this event, respectively. */
-  id: string;
+export interface PointerEvent3D extends RayHit {
   currentTargetId: string;
-  nodeName?: string;
-  /** Array index of the hit Instances member. */
-  instanceIndex?: number;
-  position: Vec3;
-  /** World-space distance from the camera. */
-  distance: number;
+  screen: Vec2;
+  /** Total displacement in the world plane parallel to the camera at press time. */
+  dragDelta: Vec3;
+  wheelDelta?: Vec2;
+  wheelMode?: WheelEvent["deltaMode"];
+  setPointerCapture(): void;
+  releasePointerCapture(): void;
   stopPropagation(): void;
 }
 
@@ -182,25 +183,46 @@ export interface ObjectProps extends TransformProps {
   objectRef?: ObjectRef;
   id?: string;
   onClick?: Handler;
+  onDoubleClick?: Handler;
+  onContextMenu?: Handler;
+  onWheel?: Handler;
   onPointerEnter?: Handler;
   onPointerLeave?: Handler;
   onPointerMove?: Handler;
+  onPointerDown?: Handler;
+  onPointerUp?: Handler;
+  onDragStart?: Handler;
+  onDrag?: Handler;
+  onDragEnd?: Handler;
 }
 
+type PointerKey = Extract<keyof ObjectProps, `on${string}`>;
 interface Request { seq: number; x: number; y: number }
-interface Hit { id: number; instanceIndex: number | null; nodeName: string | null; position: Vec3; distance: number }
 interface Pick { seq: number; kind: "hover" | "click"; hit: Hit | null }
+interface Gesture {
+  start: Vec2;
+  view: Projection | null;
+  pending: boolean;
+  hit?: Hit;
+  captured?: number;
+  dragging?: boolean;
+  first?: MouseEvent;
+  last?: MouseEvent;
+  release?: Vec2;
+}
+type Located = { position: PressEvent["position"] };
+const screenPoint = (e: Located): Vec2 => [e.position.x, e.position.y];
 
-function createPointer(canvas: Canvas3DProps) {
+function createPointer(canvas: Canvas3DProps, view: () => Projection | null, orbit: ReturnType<typeof createOrbit>) {
   const nodes = new Map<number, { props: ObjectProps; parent?: number }>();
   const hover = signal<Request | null>(null);
   const click = signal<Request | null>(null);
-  let hoverListeners = 0;
-  let clickListeners = 0;
+  const gestures = signal(0);
+  let hoverListeners = 0, clickListeners = 0, wheelListeners = 0, menuListeners = 0;
   let previous: Hit | null = null;
-  let seq = 0;
-  let canceled = 0;
-  let start: PressEvent["position"] | undefined;
+  let seq = 0, canceled = 0, double = 0;
+  let gesture: Gesture | undefined;
+  let start: Vec2 | undefined;
   let dragged = false;
 
   function path(hit: Hit | null) {
@@ -209,17 +231,35 @@ function createPointer(canvas: Canvas3DProps) {
     return result;
   }
   const label = (id: number) => nodes.get(id)?.props.id ?? String(id);
-  function dispatch(key: "onClick" | "onPointerEnter" | "onPointerLeave" | "onPointerMove",
-                    hit: Hit, ids: number[]) {
+  const rays = createRaycaster(id => nodes.has(id) ? label(id) : undefined);
+  function probe(xy: Vec2, done: (hit?: Hit) => void) {
+    rays.query(xy).then(hits => done(hits[0]), () => done());
+  }
+  function dispatch(key: PointerKey, hit: Hit, ids: number[], xy?: Vec2, g?: Gesture, wheel?: WheelEvent) {
     let stopped = false;
-    const id = label(hit.id);
+    const surface = publicHit(hit, label(hit.id));
+    const p = key === "onClick" || key === "onDoubleClick" ? click() : hover();
+    const screen: Vec2 = xy ?? (p ? [p.x, p.y] : [0, 0]);
+    let dragDelta: Vec3 = [0, 0, 0];
+    if (g?.view && g.hit) {
+      const depth = project(g.view, g.hit.position)?.[2];
+      if (depth) {
+        const from = unproject(g.view, [g.start[0], g.start[1], depth]);
+        const at = unproject(g.view, [screen[0], screen[1], depth]);
+        if (from && at) dragDelta = delta(at, from);
+      }
+    }
     for (const current of ids) {
       nodes.get(current)?.props[key]?.({
-        id, currentTargetId: label(current), nodeName: hit.nodeName ?? undefined, instanceIndex: hit.instanceIndex ?? undefined,
-        position: hit.position, distance: hit.distance, stopPropagation() { stopped = true; },
+        ...surface, currentTargetId: label(current), screen, dragDelta,
+        wheelDelta: wheel && [wheel.delta.x, wheel.delta.y], wheelMode: wheel?.deltaMode,
+        setPointerCapture() { if (g) g.captured = current; },
+        releasePointerCapture() { if (g?.captured === current) g.captured = undefined; },
+        stopPropagation() { stopped = true; },
       });
       if (stopped) break;
     }
+    return stopped;
   }
   function transition(hit: Hit | null) {
     const before = previous;
@@ -232,8 +272,10 @@ function createPointer(canvas: Canvas3DProps) {
   function picked({ kind, hit, seq }: Pick) {
     if (hit && !nodes.has(hit.id)) return;
     if (kind === "click") {
-      if (hit) dispatch("onClick", hit, path(hit));
-      else canvas.onPointerMissed?.();
+      if (hit) {
+        dispatch("onClick", hit, path(hit));
+        if (seq === double) dispatch("onDoubleClick", hit, path(hit));
+      } else canvas.onPointerMissed?.();
     } else if (seq > canceled) {
       transition(hit);
       if (hit) dispatch("onPointerMove", hit, path(hit));
@@ -243,37 +285,119 @@ function createPointer(canvas: Canvas3DProps) {
     canceled = seq;
     transition(null);
   }
+  function drag(g: Gesture, xy: Vec2) {
+    if (!g.hit || !g.captured || !nodes.has(g.hit.id)) return;
+    const ids = path(g.hit);
+    const captured = ids.slice(ids.indexOf(g.captured));
+    if (!g.dragging && Math.hypot(xy[0] - g.start[0], xy[1] - g.start[1]) > 4) {
+      g.dragging = true;
+      dispatch("onDragStart", g.hit, captured, g.start, g);
+    }
+    dispatch("onPointerMove", g.hit, captured, xy, g);
+    if (g.dragging) dispatch("onDrag", g.hit, captured, xy, g);
+  }
+  function finish(g: Gesture, xy: Vec2) {
+    if (g.hit && g.captured && nodes.has(g.hit.id)) {
+      const ids = path(g.hit);
+      const captured = ids.slice(ids.indexOf(g.captured));
+      if (g.dragging) dispatch("onDragEnd", g.hit, captured, xy, g);
+      dispatch("onPointerUp", g.hit, captured, xy, g);
+    } else {
+      probe(xy, hit => { if (hit) dispatch("onPointerUp", hit, path(hit), xy); });
+    }
+    orbit.clear();
+  }
   function move(e: MouseEvent) {
     const { x, y } = e.position;
     if (e.pressedButton) {
-      if (!dragged && start && Math.hypot(x - start.x, y - start.y) > 4) {
+      if (!dragged && start && Math.hypot(x - start[0], y - start[1]) > 4) {
         dragged = true;
         leave();
       }
-      return;
-    }
-    if (hoverListeners) hover.set({ x, y, seq: ++seq });
+      const g = gesture;
+      if (g && e.pressedButton === "left") {
+        // A short gesture may finish before the GPU view responds to the press.
+        if (g.pending) {
+          g.first ??= e;
+          g.last = e;
+          return;
+        }
+        if (g.captured) return drag(g, [x, y]);
+      }
+    } else if (hoverListeners) hover.set({ x, y, seq: ++seq });
+    orbit.move(e);
   }
   function down(e: PressEvent) {
-    start = e.position;
+    start = screenPoint(e);
     dragged = false;
+    if (!gestures()) return;
+    const g: Gesture = { start, pending: true, view: view() };
+    gesture = g;
+    probe(start, hit => {
+      g.pending = false;
+      if (hit) {
+        g.hit = hit;
+        const ids = path(hit);
+        g.captured = ids.find(id => {
+          const p = nodes.get(id)?.props;
+          return p && (p.onDrag || p.onDragStart || p.onDragEnd);
+        });
+        dispatch("onPointerDown", hit, ids, g.start, g);
+      }
+      if (g.last) {
+        if (g.captured) drag(g, screenPoint(g.last));
+        else if (g.first) { orbit.move(g.first); orbit.move(g.last); }
+      }
+      if (g.release) finish(g, g.release);
+    });
+  }
+  function up(e: Located) {
+    // NSH ends a press when the mouse crosses the drag threshold. Only a
+    // physical mouse-up should finish a captured desktop drag.
+    const g = gesture;
+    gesture = undefined;
+    orbit.clear();
+    if (!g) return;
+    if (g.pending) g.release = screenPoint(e);
+    else finish(g, screenPoint(e));
+  }
+  function wheel(e: WheelEvent) {
+    if (!wheelListeners) return orbit.wheel(e);
+    const xy = screenPoint(e);
+    probe(xy, hit => {
+      if (!hit || !dispatch("onWheel", hit, path(hit), xy, undefined, e)) orbit.wheel(e);
+    });
+  }
+  function menu(e: Located) {
+    if (!menuListeners) return;
+    const xy = screenPoint(e);
+    probe(xy, hit => { if (hit) dispatch("onContextMenu", hit, path(hit), xy); });
   }
   function press(e: PressEvent) {
     if (!dragged && e.position && (clickListeners || canvas.onPointerMissed)) {
       click.set({ ...e.position, seq: ++seq });
+      if (e.clickCount === 2) double = seq;
     }
   }
   function attach(id: number, props: ObjectProps, parent?: number) {
-    // A static scene without pointer listeners should stay idle on mouse moves.
     const tracksHover = "onPointerMove" in props || "onPointerEnter" in props || "onPointerLeave" in props;
-    const tracksClicks = "onClick" in props;
+    const tracksClicks = "onClick" in props || "onDoubleClick" in props;
+    const tracksPress = "onPointerDown" in props || "onPointerUp" in props ||
+      "onDrag" in props || "onDragStart" in props || "onDragEnd" in props;
+    if (tracksPress) gestures.update(n => n + 1);
+    if ("onWheel" in props) wheelListeners++;
+    if ("onContextMenu" in props) menuListeners++;
     if (tracksHover) hoverListeners++;
     if (tracksClicks) clickListeners++;
     nodes.set(id, { props, parent });
     cleanup(() => {
+      if (tracksPress) gestures.update(n => n - 1);
+      if ("onWheel" in props) wheelListeners--;
+      if ("onContextMenu" in props) menuListeners--;
       if (tracksHover) hoverListeners--;
       if (tracksClicks) clickListeners--;
       if (previous?.id === id) previous = null;
+      if (gesture?.hit?.id === id || gesture?.captured === id) gesture = undefined;
       nodes.delete(id);
     });
   }
@@ -289,8 +413,9 @@ function createPointer(canvas: Canvas3DProps) {
     for (const id of nodes.keys()) if (label(id) === name) return id;
     return 0; // Reserved for a missing target, so a typo never frames the entire scene.
   }
-  const interactive = () => !!(hoverListeners || clickListeners || canvas.onPointerMissed);
-  return { interactive, attach, hover, click, picked, move, leave, down, press, models, find };
+  const interactive = () => !!(hoverListeners || clickListeners || gestures() || wheelListeners || menuListeners || canvas.onPointerMissed);
+  return { interactive, attach, hover, click, picked, move, leave, down, up, menu, wheel, press, models, find,
+    rays, needsView: gestures };
 }
 
 interface Focus { id?: number; node?: string; seq: number }
@@ -298,29 +423,33 @@ type Command = { id?: string; node?: string } | null;
 const bindCamera = Symbol("bindCamera");
 
 /** Create once per mounted Canvas3D with createCameraController(). */
-export interface CameraController {
+export interface CameraController extends Raycaster {
   focus(id: string, nodeName?: string): void;
   project(point: Vec3): Vec3 | null;
   unproject(point: Vec3): Vec3 | null;
   fit(): void;
   reset(): void;
-  [bindCamera](apply: (command: Command) => void, view: () => Projection | null): void;
+  [bindCamera](apply: (command: Command) => void, view: () => Projection | null, queries: Raycaster): void;
 }
 
 export function createCameraController(): CameraController {
   let read: () => Projection | null = () => null;
   let send: ((command: Command) => void) | undefined;
+  let rays: Raycaster | undefined;
   function run(command: Command) {
     if (!send) throw new Error("相机控制器尚未绑定 Canvas3D");
     send(command);
   }
   return {
-    [bindCamera](apply, view) {
+    [bindCamera](apply, view, queries) {
       if (send) throw new Error("相机控制器只能绑定一个画布");
       send = apply;
       read = view;
-      cleanup(() => { send = undefined; read = () => null; });
+      rays = queries;
+      cleanup(() => { send = undefined; rays = undefined; read = () => null; });
     },
+    raycast: ray => rays?.raycast(ray) ?? Promise.reject(new Error("相机控制器尚未绑定 Canvas3D")),
+    raycastAll: ray => rays?.raycastAll(ray) ?? Promise.reject(new Error("相机控制器尚未绑定 Canvas3D")),
     project: p => project(read(),p),
     unproject: p => unproject(read(),p),
     focus: (id, node) => run({ id, node }),
@@ -337,9 +466,12 @@ export interface RendererState {
 }
 
 const Surface = gpuView<
-  { anchors: Anchor[] | null; recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null },
-  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[] }
->("bevy.scene", { props: ["anchors", "recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus"], events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models"] });
+  { anchors: Anchor[] | null; recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null; rays: RayRequest[] },
+  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[]; rays: RayResult[] }
+>("bevy.scene", {
+  props: ["anchors", "recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus", "rays"],
+  events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models", "rays"],
+});
 
 export interface Canvas3DProps {
   children?: JSX.Element;
@@ -365,8 +497,9 @@ export interface Canvas3DProps {
 export function Canvas3D(props: Canvas3DProps) {
   const overlay = createOverlay();
   const readers = signal<Reader[]>([]);
-  const pointer = createPointer(props);
-  const runtime = createRuntime(pointer.find);
+  const orbit = createOrbit(() => props.reset ?? 0);
+  const pointer = createPointer(props, overlay.view, orbit);
+  const runtime = createRuntime(pointer.find, pointer.rays.api);
   let sent = new Map<number, Node>();
   let revision = 0;
   let acknowledged = 0;
@@ -398,7 +531,6 @@ export function Canvas3D(props: Canvas3DProps) {
     live: !!props.onStats, always: props.renderMode === "always",
     run: props.benchmark?.run ?? 0, frames: props.benchmark?.frames, warmup: props.benchmark?.warmup,
   }));
-  const orbit = createOrbit(() => props.reset ?? 0);
   let seq = 0;
   const framing = signal<{ reset: number; request: Focus } | null>(null);
   props.camera?.[bindCamera]((command) => {
@@ -407,7 +539,7 @@ export function Canvas3D(props: Canvas3DProps) {
       reset: props.reset ?? 0,
       request: { seq: ++seq, node: command.node, id: command.id === undefined ? undefined : pointer.find(command.id) },
     } : null);
-  }, overlay.view);
+  }, overlay.view, pointer.rays.api);
   function focus() {
     const f = framing();
     return f && f.reset === (props.reset ?? 0) ? f.request : null;
@@ -435,7 +567,9 @@ export function Canvas3D(props: Canvas3DProps) {
       <Surface
         testID={props.testID}
         class="flex-1"
-        anchors={props.camera || overlay.points().length ? overlay.points() : null}
+        anchors={props.camera || overlay.points().length || pointer.needsView() ? overlay.points() : null}
+        rays={pointer.rays.requests()}
+        onRays={pointer.rays.receive}
         onProjected={v => overlay.view.set(v)}
         recover={props.recover ?? 0}
         onLifecycle={info => props.onRendererState?.(info)}
@@ -451,14 +585,15 @@ export function Canvas3D(props: Canvas3DProps) {
         onPicked={pointer.picked}
         onPressDown={pointer.down}
         onPress={pointer.press}
-        onMouseMove={(e) => { orbit.move(e); pointer.move(e); }}
+        onMouseMove={pointer.move}
         onMouseLeave={pointer.leave}
-        onMouseUp={orbit.clear}
-        onWheel={orbit.wheel}
+        onMouseUp={e => { if (e.button === "left") pointer.up(e); else orbit.clear(); }}
+        onContextMenu={pointer.menu}
+        onWheel={pointer.wheel}
         speed={props.speed ?? 0}
         reset={props.reset ?? 0}
         onRendered={(frame) => props.onRendered?.(frame)}
-        onFault={(message) => props.onFault?.(message)}
+        onFault={(message) => { pointer.rays.fail(message); props.onFault?.(message); }}
       />
       <Overlay.Provider value={overlay}>
         <Runtime.Provider value={runtime}>
@@ -584,10 +719,28 @@ export interface CameraEffects {
   bloom?: number;
   ssao?: boolean;
 }
-export interface Camera3DProps { position: Vec3; effects?: CameraEffects }
+export interface Camera3DProps {
+  position: Vec3;
+  effects?: CameraEffects;
+  projection?: "perspective" | "orthographic";
+  /** Vertical field of view in radians for a perspective camera. */
+  fov?: number;
+  /** Visible vertical span in world units at default orthographic zoom. */
+  height?: number;
+  near?: number;
+  far?: number;
+  transition?: Transition;
+}
 
 export function Camera3D(props: Camera3DProps) {
-  registerNode(() => ({ type: "camera", position: props.position, effects: props.effects }));
+  registerNode(() => ({
+    type: "camera", position: props.position, effects: props.effects,
+    lens: {
+      orthographic: props.projection === "orthographic", fov: props.fov, height: props.height,
+      near: props.near, far: props.far,
+      transition: props.transition && { durationMs: props.transition.durationMs, easing: props.transition.easing ?? "cubicInOut" },
+    },
+  }));
   return null;
 }
 
@@ -910,7 +1063,10 @@ export interface Marker3DProps extends ObjectProps { color?: string; radius?: nu
 export function Marker3D(props: Marker3DProps) {
   return <Sphere objectRef={props.objectRef} id={props.id} position={props.position} radius={props.radius ?? 0.08}
     scale={props.scale} rotation={props.rotation} material={{color:props.color ?? "#FF563D", unlit:true}}
-    onClick={props.onClick} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} onPointerMove={props.onPointerMove} />;
+    onClick={props.onClick} onPointerEnter={props.onPointerEnter} onPointerLeave={props.onPointerLeave} onPointerMove={props.onPointerMove}
+    onPointerDown={props.onPointerDown} onPointerUp={props.onPointerUp} onDoubleClick={props.onDoubleClick}
+    onWheel={props.onWheel} onContextMenu={props.onContextMenu} onDragStart={props.onDragStart}
+    onDrag={props.onDrag} onDragEnd={props.onDragEnd} />;
 }
 
 export interface DistanceMeasureProps { start: Vec3; end: Vec3; unit?: "m"|"cm"|"mm"; color?: string }
@@ -983,6 +1139,11 @@ function AxisHandle(props: { controls: TransformControlsProps; axis: 0|1|2 }) {
   const overlay = Overlay()!;
   const a = overlay.attach({ get position() { return c.value.position; } });
   const b = overlay.attach({ get position() { return tip(); } });
+  // A view-aligned axis projects onto the object itself and would steal its drag.
+  const visible = computed(() => {
+    const p = a(), q = b();
+    return !p || !q || Math.hypot(q[0] - p[0], q[1] - p[1]) >= 8;
+  });
   let active: { value: TransformValue; mode: TransformMode; snap: number; dx: number; dy: number; timer: number } | undefined;
   function change(dx: number, dy: number) {
     const drag = active!;
@@ -1013,7 +1174,7 @@ function AxisHandle(props: { controls: TransformControlsProps; axis: 0|1|2 }) {
     c.onDragging?.(false);
   }
   cleanup(stop);
-  return <>
+  return <If when={visible()}>
     <Line points={[c.value.position,tip()]} color={["#FF6854","#44D289","#619AFF"][i]} width={0.035} />
     <Html3D position={tip()} interactive>
       <View testID={"axis-"+name} class="bg-card rounded-full items-center justify-center w-9 h-9 border border-border hover:bg-muted active:opacity-70"
@@ -1027,7 +1188,7 @@ function AxisHandle(props: { controls: TransformControlsProps; axis: 0|1|2 }) {
         <Text class="text-card-foreground font-semibold">{name}</Text>
       </View>
     </Html3D>
-  </>;
+  </If>;
 }
 
 export interface SceneBudgetProps { instances?: number; models?: number; vertices?: number; textures?: number }

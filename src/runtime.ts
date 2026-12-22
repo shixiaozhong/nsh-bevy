@@ -1,5 +1,6 @@
 import { batch, cleanup, context, signal } from "nsh";
 import type { ObjectProps, TransformProps, TransformValue } from "./index";
+import type { Raycaster } from "./raycast";
 
 export function transformValue(props: TransformProps): TransformValue {
   const s = props.scale ?? 1;
@@ -41,7 +42,7 @@ export function createObjectRef(): ObjectRef {
   };
 }
 
-export interface SceneRuntime {
+export interface SceneRuntime extends Raycaster {
   getObject(id: string): ObjectHandle | undefined;
   batch: typeof batch;
 }
@@ -104,9 +105,9 @@ function bindObject(props: ObjectProps) {
   return { handle, override };
 }
 
-export function createRuntime(find: (id: string) => number) {
+export function createRuntime(find: (id: string) => number, rays: Raycaster) {
   const objects = new Map<number, ObjectHandle>();
-  const scene: SceneRuntime = { getObject: id => objects.get(find(id)), batch };
+  const scene: SceneRuntime = { ...rays, getObject: id => objects.get(find(id)), batch };
   const callbacks = new Set<FrameCallback>();
   let pending: number | undefined;
   let previous: number | undefined;
