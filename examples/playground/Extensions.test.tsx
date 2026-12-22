@@ -1,0 +1,41 @@
+import { open, test } from "nsh/test";
+
+test("原生扩展、着色材质、离屏相机和后处理在重建后恢复", async () => {
+  const app = await open("./App.tsx", { width: 1080, height: 760 });
+  const shot = async (name: string) => {
+    await app.wait(550);
+    await app.window("main").screenshot(".nsh/ext-" + name + ".png");
+  };
+  await app.setColorScheme("light");
+  await app.press("应用实验室");
+  await app.press("扩展");
+  await app.waitFor("画布版本 1", { timeout: 15000 });
+  await shot("bands");
+  await app.press("extensions", {position: {x: 210, y: 310}});
+  await app.waitFor("已选球体");
+  await app.press("extensions", {position: {x: 565, y: 310}});
+  await app.waitFor("已选屏幕");
+  await app.press("细纹");
+  await shot("fine");
+  await app.press("旋转展台");
+  await shot("turned");
+  await app.press("侧面拍摄");
+  await shot("side");
+  await app.press("关闭屏幕");
+  await shot("off");
+  await app.press("打开屏幕");
+  await app.press("标准");
+  await shot("standard");
+  await app.press("细纹");
+  await shot("restored");
+  await app.press("开启双色调");
+  await shot("effect");
+  await app.press("重建画布");
+  await app.waitFor("画布版本 2", { timeout: 15000 });
+  await shot("rebuilt");
+  await app.press("关闭双色调");
+  await shot("clear");
+  await app.setColorScheme("dark");
+  await shot("dark");
+  await app.waitFor("已选屏幕");
+});

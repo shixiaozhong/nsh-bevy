@@ -41,13 +41,14 @@ type Node =
   | { type: "camera"; position: Vec3; effects?: CameraEffects; lens: Omit<Camera3DProps, "position" | "effects" | "projection"> & { orthographic: boolean } }
   | { type: "light"; position: Vec3; illuminance: number; shadows: boolean; color?: string }
   | { type: "decor"; spec: Record<string, unknown> }
-  | { type: "group"; id: number; local: Local }
+  | { type: "group"; id: number; local: Local; native?: ExtensionCall }
+  | { type: "postProcess"; effect: ExtensionCall }
   | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[]; animation?: AnimationProps }
-  | { type: "geometry"; id: number; local: Local; data: GeometryData; material: StandardMaterialProps }
+  | { type: "geometry"; id: number; local: Local; data: GeometryData; material: StandardMaterialProps; surface?: ExtensionCall }
   | { type: "panorama"; spec: EnvironmentMapProps }
   | { type: "preload"; id: number; src: string; kind: AssetKind }
   | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; attributes: InstanceAttributes; updates?: readonly InstanceUpdate[]; custom: boolean; data?: GeometryData; size: Vec3; material: StandardMaterialProps }
-  | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
+  | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps; surface?: ExtensionCall };
 
 type Reader = { key: number; read: () => Node };
 type Patch = { interactive: boolean; revision: number; base: number; changed: { key: number; node: unknown }[]; removed: number[] };
@@ -654,6 +655,34 @@ function registerNode(read: Parameters<Register>[0], props?: ObjectProps) {
 
 export interface GroupProps extends ObjectProps { children?: JSX.Element }
 
+type ExtensionCall = { name: string; params: unknown };
+
+export interface NativeComponentProps extends GroupProps {
+  name: string;
+  params?: Readonly<Record<string, unknown>>;
+}
+
+/** A transform group with a registered native Bevy component. */
+export function NativeComponent(props: NativeComponentProps) {
+  const id = registerNode((id, parent) => ({
+    type: "group", id, local: local(props, parent), native: { name: props.name, params: props.params ?? {} },
+  }), props);
+  return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
+}
+
+export interface ShaderMaterialProps {
+  name: string;
+  uniforms?: Readonly<Record<string, unknown>>;
+}
+
+export interface PostProcessProps extends ShaderMaterialProps {}
+
+/** A registered fullscreen material for the main camera. */
+export function PostProcess(props: PostProcessProps) {
+  registerNode(() => ({ type: "postProcess", effect: { name: props.name, params: props.uniforms ?? {} } }));
+  return null;
+}
+
 export function Group(props: GroupProps) {
   const id = registerNode((id, parent) => ({ type: "group", id, local: local(props, parent) }), props);
   return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
@@ -877,23 +906,61 @@ export interface SolidProps extends ObjectProps {
   children?: JSX.Element;
 }
 
-const Material = context<((props: StandardMaterialProps) => void) | undefined>(undefined);
+type MaterialChild = { standard: StandardMaterialProps } | { surface: () => ExtensionCall };
+const Material = context<((child: MaterialChild) => void) | undefined>(undefined);
+
+function attachSurface(surface: () => ExtensionCall) {
+  const attach = Material();
+  if (!attach) throw new Error("自定义材质必须位于 Box、Sphere 或 Mesh 内");
+  attach({ surface });
+  return null;
+}
+
+/** Select a native Bevy material by its registered name. */
+export function ShaderMaterial(props: ShaderMaterialProps) {
+  return attachSurface(() => ({ name: props.name, params: props.uniforms ?? {} }));
+}
+
+export interface RenderTextureProps {
+  position: Vec3;
+  target?: Vec3;
+  width?: number;
+  height?: number;
+  fov?: number;
+  background?: string;
+}
+
+/** Display another camera on this mesh. Screens are excluded from offscreen views. */
+export function RenderTexture(props: RenderTextureProps) {
+  return attachSurface(() => ({ name: "renderTexture", params: {
+    position: props.position, target: props.target ?? [0, 0, 0], width: props.width ?? 512,
+    height: props.height ?? 512, fov: props.fov ?? Math.PI / 4, background: props.background ?? "#101827",
+  } }));
+}
 
 export function StandardMaterial(props: StandardMaterialProps) {
   const attach = Material();
   if (!attach) throw new Error("StandardMaterial 必须位于 Box、Sphere、Mesh、Instances 或 ModelNode 内");
-  attach(props);
+  attach({ standard: props });
   return null;
 }
 
-function useMaterial(props: { material?: StandardMaterialProps }) {
-  const child = signal<StandardMaterialProps | undefined>(undefined);
-  function attach(material: StandardMaterialProps) {
+function useMaterial(props: { material?: StandardMaterialProps }, allowSurface = false) {
+  const child = signal<MaterialChild | undefined>(undefined);
+  function attach(material: MaterialChild) {
+    if ("surface" in material && !allowSurface) throw new Error("自定义材质只支持 Box、Sphere 和 Mesh");
     if (child() || props.material) throw new Error("每个几何体仅支持一个材质");
     child.set(material);
     cleanup(() => child.set(undefined));
   }
-  const read = () => child() ?? props.material;
+  const read = () => {
+    const value = child();
+    return value && "standard" in value ? value.standard : props.material;
+  };
+  read.surface = () => {
+    const value = child();
+    return value && "surface" in value ? value.surface() : undefined;
+  };
   read.attach = attach;
   return read;
 }
@@ -912,10 +979,10 @@ function paint(m?: StandardMaterialProps, color?: string) {
 }
 
 function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
-  const material = useMaterial(props);
+  const material = useMaterial(props, true);
   registerNode((id, parent) => ({
     type: "solid", id, shape, local: local(props, parent), size: size(),
-    material: paint(material(), props.color),
+    surface: material.surface(), material: paint(material(), props.color),
   }), props);
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }
@@ -1006,11 +1073,11 @@ function meshData(props: MeshData): GeometryData {
 }
 
 export function Mesh(props: MeshProps) {
-  const material = useMaterial(props);
+  const material = useMaterial(props, true);
   const data = computed(() => meshData(props));
   registerNode((id, parent) => ({
     type: "geometry", id, local: local(props, parent), data: data(),
-    material: paint(material(), props.color),
+    surface: material.surface(), material: paint(material(), props.color),
   }), props);
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }

@@ -31,6 +31,7 @@ pub struct Geometry {
     pub id: u32,
     pub local: Local,
     pub material: Paint,
+    pub surface: Option<crate::extensions::Call>,
     #[serde(default, deserialize_with = "decode")]
     data: Option<Arc<Buffer>>,
 }
@@ -235,7 +236,13 @@ impl Geometry {
     pub fn validate(&self) -> Result<usize, String> {
         let data = self.data.as_ref().ok_or("缺少几何数据")?;
         self.material.validate()?;
-        if self.material.textured() && !data.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
+        if (self.material.textured()
+            || self
+                .surface
+                .as_ref()
+                .is_some_and(crate::extensions::Call::is_screen))
+            && !data.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
+        {
             return Err("使用纹理时需要提供 Mesh UV".into());
         }
         Ok(data.vertices)
@@ -243,7 +250,7 @@ impl Geometry {
 }
 
 pub struct Draw {
-    entity: Entity,
+    pub(crate) entity: Entity,
     data: Arc<Buffer>,
     paint: Paint,
     material: Handle<StandardMaterial>,

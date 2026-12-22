@@ -1,5 +1,6 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
+  type NativeComponentProps, type ShaderMaterialProps, type PostProcessProps, type RenderTextureProps,
   type AssetResource, type InstanceUpdate, type MeshData, useTexture, useGLTF,
   type ClippingPlane, type CameraEffects, type SceneBudgetProps, type SceneDocument,
   type Html3DProps, type TransformControlsProps, type AngleMeasureProps, type DistanceMeasureProps,
@@ -14,6 +15,14 @@ import {
 } from "../src/index";
 
 const eye = [4, 5, 6] as const satisfies Vec3;
+const turntable: NativeComponentProps = { name: "turntable", params: { angle: 1 }, position: eye };
+const shader: ShaderMaterialProps = { name: "bands", uniforms: { frequency: 2, color: "#223344", accent: "#ffffff" } };
+const post: PostProcessProps = { name: "duotone", uniforms: { strength: 0.6, light: "#ffffff", dark: "#113355" } };
+const screen: RenderTextureProps = { position: eye, target: [0, 0, 0], width: 256, height: 256 };
+// @ts-expect-error An extension must specify a registered name.
+const missingPlugin: NativeComponentProps = { params: {} };
+// @ts-expect-error An offscreen camera needs a 3D position.
+const missingAxis: RenderTextureProps = { position: [0, 1] };
 const shared: MeshData = { positions: [[0,0,0], [1,0,0], [0,1,0]] };
 const updates: InstanceUpdate[] = [{ index: 0, rotation: eye, scale: 0.7, color: "#ffeebb" }];
 const batch: InstancesProps = { positions: [eye], geometry: shared, updates, scales: [eye], rotations: [eye], colors: ["#2288ff"] };

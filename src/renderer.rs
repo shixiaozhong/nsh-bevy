@@ -200,6 +200,10 @@ impl Scene {
         .add_systems(bevy::app::Update, crate::tween::advance)
         .add_systems(Last, crate::picking::track_small_faces)
         .insert_resource(ClearColor(Color::linear_rgb(0.047, 0.075, 0.135)));
+        if let Err(message) = crate::extensions::install(&mut app) {
+            self.failure = Some(message);
+            return;
+        }
         app.finish();
         self.connection.as_ref().unwrap().install();
         app.cleanup();

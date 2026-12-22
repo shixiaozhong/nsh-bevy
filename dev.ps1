@@ -41,6 +41,8 @@ try {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") benchmark_instance_updates -- --ignored --nocapture
             if ($LASTEXITCODE -ne 0) { throw "Instance update benchmark failed." }
             nsh test Performance.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Performance lab failed." }
+            nsh test ExtensionBench.test.tsx --target windows --headless
         }
         "test" {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml")
@@ -48,7 +50,7 @@ try {
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") dx12_recovery -- --ignored
             if ($LASTEXITCODE -ne 0) { throw "DX12 recovery test failed." }
             $suites = "App", "Lighting", "Field", "Performance", "Compare", "Workshop",
-                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Runtime", "Navigation", "Resources", "Render"
+                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Runtime", "Navigation", "Resources", "Extensions", "Render"
             foreach ($suite in $suites) {
                 nsh test "$suite.test.tsx" --target windows --headless
                 if ($LASTEXITCODE) { throw "$suite tests failed." }

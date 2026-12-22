@@ -39,6 +39,14 @@ export function Scene() {
 
 `.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
+## 第十四阶段 · 扩展机制与自定义材质
+
+运行 `.\dev.ps1 run`，进入“应用实验室 → 扩展”。切换球体的宽纹、细纹和标准材质，转动展台，再切换右侧屏幕的副相机视角。打开双色调后重建画布，可以检查材质、相机和后处理的恢复情况。
+
+- [TSX 接口](docs/api.md#扩展机制与自定义材质) 提供 NativeComponent、ShaderMaterial、PostProcess 和 RenderTexture。
+- [原生插件接入](docs/extensions.md) 介绍如何在自己的 Rust 插件中注册组件、材质和后处理。内置示例可直接在 TSX 中使用。
+- [交互示例](examples/playground/src/Extensions.tsx) 与 [Bevy 实现](src/shaders.rs) 使用同一套注册接口。
+
 ## 第十三阶段 · 资源预加载和实例更新
 
 在 `examples/playground` 目录运行 `nsh run fixtures/Resources.tsx --target windows`。点击“移动实例”和“查询位置”，观察同一块梯形在新位置的命中下标和传输坐标数。点击“应用资源”即可使用已加载的泵组和贴图。

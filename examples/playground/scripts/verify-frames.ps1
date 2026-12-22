@@ -44,3 +44,12 @@ Assert-CanvasChange view-side view-focus -Height 0.8
 Assert-CanvasChange resources-base resources-moved -Height 0.7
 Assert-CanvasChange resources-base resources-restored -Height 0.7 -Stable
 Assert-CanvasChange resources-restored resources-applied -Height 0.7
+Assert-CanvasChange ext-bands ext-fine
+Assert-CanvasChange ext-fine ext-turned
+Assert-CanvasChange ext-turned ext-side
+Assert-CanvasChange ext-side ext-off
+Assert-CanvasChange ext-side ext-standard
+Assert-CanvasChange ext-side ext-restored -Stable
+Assert-CanvasChange ext-restored ext-effect
+Assert-CanvasChange ext-effect ext-rebuilt -Stable
+Assert-CanvasChange ext-restored ext-clear -Stable

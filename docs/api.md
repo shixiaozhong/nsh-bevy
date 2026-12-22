@@ -9,6 +9,7 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | 场景运行时 | createObjectRef、useScene、useFrame | ObjectRef、ObjectHandle、SceneRuntime、FrameState、Transition |
 | 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、MeshData、LineProps、Vec2、InstancesProps、InstanceUpdate、StandardMaterialProps |
 | 资源预加载 | useGLTF、useTexture | AssetResource |
+| 原生扩展 | NativeComponent、ShaderMaterial、PostProcess、RenderTexture | NativeComponentProps、ShaderMaterialProps、PostProcessProps、RenderTextureProps |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
 | 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
 | 场景参考 | Ground、Grid、Axes | 世界坐标，Y 向上 |
@@ -107,6 +108,40 @@ const hits = await camera.raycastAll({ origin: [0, 0, 8], direction: [0, 0, -1] 
 - `onPointerDown`、`onPointerUp` 对应桌面主键，`onDoubleClick` 依据 NSH 的连续点击次数，第二次点击仍触发 `onClick`。右键用 `onContextMenu`。滚轮用 `onWheel`，事件含 `wheelDelta` 和 `wheelMode`，在处理函数中调用 `stopPropagation()` 可阻止当前滚轮操作继续控制轨道相机。
 - 在 `onPointerDown` 中调用 `e.setPointerCapture()` 使后续移动和释放交给当前节点。调用 `e.releasePointerCapture()` 可提前解除，主键释放和对象卸载也会结束捕获。捕获范围是画布接收到的单鼠标事件。
 - 注册 `onDragStart`、`onDrag` 或 `onDragEnd` 可自动捕获。移动超过 4 个逻辑点开始拖拽，抑制点击和相机旋转。捕获期间 `position` 是按下时的命中点，`screen` 是当前逻辑坐标，`dragDelta` 为从起点累计的世界位移，平面平行于按下时的视口。用初始位置加累计位移，存在父级变换时先换算到父坐标系。
+
+## 扩展机制与自定义材质
+
+内置的 `turntable`、`bands` 和 `duotone` 均由原生插件注册。名称区分大小写。每个调用的参数需能序列化为 JSON，更新时传入新对象。名称、参数类型或范围无效时，画布通过 `onFault` 报告错误，修正声明后可以再次提交。
+
+```tsx
+import { Box, Canvas3D, NativeComponent, PostProcess, RenderTexture, ShaderMaterial, Sphere } from "nsh-bevy";
+
+function Preview() {
+  return <Canvas3D>
+    <NativeComponent name="turntable" params={{ angle: 0.4 }}>
+      <Sphere radius={0.9}>
+        <ShaderMaterial name="bands" uniforms={{ color: "#1B5F89", accent: "#6CF1D1", frequency: 3 }} />
+      </Sphere>
+      <Box position={[1, 0.4, 0]} size={[0.3, 0.3, 0.3]} color="#FFA450" />
+    </NativeComponent>
+    <Box position={[2.4, 0, 0]} size={[2, 2, 0.1]}>
+      <RenderTexture position={[0, 0.5, 4]} width={512} height={512} />
+    </Box>
+    <PostProcess name="duotone" uniforms={{ dark: "#21163A", light: "#FFB477", strength: 0.7 }} />
+  </Canvas3D>;
+}
+```
+
+| 组件 | 约定 |
+| --- | --- |
+| NativeComponent | 具备 Group 的变换、层级、引用和事件能力。指定 name 和可选 params。内置 turntable 用 angle 设置局部 Y 轴转角，speed 为每秒弧度，默认均为 0，转速绝对值最多 100。该组件控制自身旋转，其他旋转可放在父组。连续转动时设 Canvas3D 的 renderMode 为 always。 |
+| ShaderMaterial | 作为 Box、Sphere 或 Mesh 的唯一材质子组件。内置 bands 需要 color、accent 和 frequency，颜色为 #RRGGBB，频率 0.01 到 512，条纹沿世界坐标分布。 |
+| PostProcess | 作用于主相机，每画布至多一个。内置 duotone 需要 dark、light 和 strength。两色按亮度混合，强度 0 到 1。移除组件即可关闭。 |
+| RenderTexture | 作为 Box、Sphere 或 Mesh 的唯一材质子组件。position 为副相机世界坐标，target 默认原点，二者不可重合。fov 为 0.05 到 3 弧度，默认 π/4。background 默认 #101827。width、height 独立取 16 到 1024 的整数像素，默认均为 512。 |
+
+自定义材质和渲染纹理与 `material` 属性及 StandardMaterial 子组件互斥，卸载后恢复基础材质。RenderTexture 要求 Mesh 提供 UV，每画布最多四个副相机。副相机仅渲染同画布普通场景层，排除所有显示渲染纹理的表面，避免相互采样。每个屏幕会增加一次场景渲染，其图像独立于文件贴图预算。点击屏幕命中承载表面，不会把事件传给副相机看到的物体。
+
+自定义名称需要宿主链接对应的 Rust 插件。[原生插件接入](extensions.md) 说明注册、验证和生命周期。TSX 只传名称与参数，着色器随原生代码编译或通过插件配置的 Bevy 资源加载。
 
 ## 资源预加载和实例更新
 
@@ -260,6 +295,8 @@ export function Probe() {
 
 实例更新基准在 10000 个成员中反复移动最后一个，分别用整组坐标和单项覆盖提交。每种方式预热 5 次，取 31 次的中位数和 P95。计时从 Rust 读取已构造的场景补丁到 ECS 更新完成，排除 JS 构造、跨桥传输、建树和 GPU 绘制。
 
+`ExtensionBench.test.tsx` 在固定尺寸画布上依次测量标准材质、条纹材质、条纹加副相机与双色调、卸载后恢复标准材质四种状态。每种状态预热 12 帧，采样 60 帧。记录 CPU、GPU 队列区间和资产计数，检查副相机图像已创建、卸载后图像和标准材质数量恢复。计数只反映 Bevy 主世界的对应资产。
+
 ## 本地验证
 
 Windows 上可直接运行 `.\dev.ps1 verify` 完成下列检查。该命令还覆盖应用实验室的六个场景和画布采样比对。独立源码包的验证另见[本地分发](distribution.md)。
@@ -283,6 +320,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - Runtime.test 验证帧订阅、按 ID 查询、原生补间、批量写入、恢复最新声明和旧句柄失效。verify-frames.ps1 对比暂停后护罩升降的画布采样。
 - Navigation.test 验证两种投影、画布和世界射线、多个并发请求、事件冒泡、右键、越过零件边缘的拖拽和相机聚焦。截图脚本检查捕获时相机保持不动。
 - Resources.test 验证预加载、挂载和卸载模型、共享纹理预算、单项更新的坐标数及射线命中。截图脚本检查移动、还原和应用资源前后的画布。
+- Extensions.test 验证原生组件、材质参数、屏幕视角、拾取、后处理、主题和画布重建。截图脚本检查切换效果与恢复画面。
 - Workshop.test 验证索引网格、贴图、环境光照、发光、轨迹和深浅主题。verify-workshop.ps1 只比较三维区域。
 - Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
 - dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。

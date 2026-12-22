@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::animation::Playback;
 use crate::camera::{Framing, Lens};
 use crate::environment::{self, Decoration, Environment};
+use crate::extensions::{Call, Requests, Slot};
 use crate::geometry::{Draw, Geometry};
 use crate::instances::{Batch, Instances};
 use crate::model::{Model, Source};
@@ -108,6 +109,7 @@ pub struct Solid {
     local: Local,
     size: [f32; 3],
     material: Paint,
+    surface: Option<Call>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -134,9 +136,13 @@ enum Node {
     Decor {
         spec: Decoration,
     },
+    PostProcess {
+        effect: Call,
+    },
     Group {
         id: u32,
         local: Local,
+        native: Option<Call>,
     },
     Model {
         id: u32,
@@ -183,6 +189,7 @@ pub struct SceneData {
     groups: Vec<(u32, Local)>,
     models: Vec<ModelSpec>,
     preloads: Vec<crate::preload::Preload>,
+    extensions: Requests,
     shadows: bool,
     color: Color,
     decor: Vec<Decoration>,
@@ -298,6 +305,7 @@ impl Snapshot {
 
 impl SceneData {
     pub fn bind(&mut self, cache: &mut Cache, world: &mut World) -> Result<bool, String> {
+        self.extensions.prepare(world)?;
         cache.begin();
         cache.set_limit(self.textures);
         if let Some(map) = &mut self.panorama {
@@ -364,6 +372,7 @@ impl SceneData {
         let mut depths = BTreeMap::new();
         let mut models = Vec::new();
         let mut preloads = Vec::new();
+        let mut extensions = Requests::default();
         for node in nodes {
             // The TSX registry inserts parents first. A single pass rejects missing
             // parents, cycles, non-group parents and excessive nesting.
@@ -371,7 +380,7 @@ impl SceneData {
                 Node::Batch(b) => Some((b.id, &b.local)),
                 Node::Geometry(g) => Some((g.id, &g.local)),
                 Node::Solid(s) => Some((s.id, &s.local)),
-                Node::Group { id, local } | Node::Model { id, local, .. } => Some((*id, local)),
+                Node::Group { id, local, .. } | Node::Model { id, local, .. } => Some((*id, local)),
                 _ => None,
             };
             if let Some((id, local)) = spatial {
@@ -447,7 +456,13 @@ impl SceneData {
                     }
                 }
                 Node::Decor { spec } => decor.push(spec),
-                Node::Group { id, local } => groups.push((id, local)),
+                Node::PostProcess { effect } => extensions.add(Slot::Camera, effect)?,
+                Node::Group { id, local, native } => {
+                    if let Some(call) = native {
+                        extensions.add(Slot::Group(id), call)?;
+                    }
+                    groups.push((id, local));
+                }
                 Node::Model {
                     id,
                     local,
@@ -493,11 +508,17 @@ impl SceneData {
                         return Err("一个画布只允许一张环境贴图".into());
                     }
                 }
-                Node::Geometry(g) => {
+                Node::Geometry(mut g) => {
                     vertices += g.validate()?;
+                    if let Some(call) = g.surface.take() {
+                        extensions.add(Slot::Surface(g.id), call)?;
+                    }
                     geometry.push(g);
                 }
-                Node::Solid(solid) => {
+                Node::Solid(mut solid) => {
+                    if let Some(call) = solid.surface.take() {
+                        extensions.add(Slot::Surface(solid.id), call)?;
+                    }
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
                         return Err("模型位置或尺寸超出范围".into());
                     }
@@ -544,6 +565,7 @@ impl SceneData {
             groups,
             models,
             preloads,
+            extensions,
         })
     }
 }
@@ -572,6 +594,7 @@ pub struct Graph {
     pub(crate) groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
     pub preloads: Vec<crate::preload::Preload>,
+    extensions: crate::extensions::Active,
     light: Entity,
     environment: Environment,
     pub(crate) root: Entity,
@@ -633,6 +656,7 @@ impl Graph {
             groups: BTreeMap::new(),
             models: BTreeMap::new(),
             preloads: Vec::new(),
+            extensions: default(),
             light,
             root,
             cube,
@@ -879,6 +903,15 @@ impl Graph {
                 .resource_mut::<Assets<StandardMaterial>>()
                 .remove(object.material.id());
         }
+        self.extensions
+            .sync(world, scene.extensions, self.camera, |slot| match slot {
+                Slot::Camera => self.camera,
+                Slot::Group(id) => self.groups[&id],
+                Slot::Surface(id) => self
+                    .objects
+                    .get(&id)
+                    .map_or_else(|| self.geometry[&id].entity, |o| o.entity),
+            });
         // Removing a group recursively removes its remaining descendants.
         for entity in old_groups.into_values() {
             if let Ok(group) = world.get_entity_mut(entity) {
