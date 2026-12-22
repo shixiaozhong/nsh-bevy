@@ -21,6 +21,7 @@ mod projection;
 mod renderer;
 mod section;
 mod shaders;
+mod simulation;
 mod stats;
 mod texture;
 mod tween;

@@ -9,7 +9,12 @@ export function Lighting(props: { close: () => void }) {
   const guides = signal(true);
   const playing = signal(false);
   const speed = signal(1);
-  const restart = signal(0);
+  const restart = signal(0), time = signal(0);
+  function seek(seconds: number) {
+    playing.set(false);
+    time.set(seconds);
+    restart.update(i => i + 1);
+  }
   const clip = signal("读取片段…");
   const fault = signal("");
   return (
@@ -34,7 +39,7 @@ export function Lighting(props: { close: () => void }) {
         </If>
         <GLTFModel src="pump.glb" onLoad={info => clip.set(info.animations[0] ?? "缺少片段")}
           animation={{ clip: "Disassemble", playing: playing(), loop: true,
-            speed: [0.5, 1, 2][speed()], restart: restart() }} />
+            speed: [0.5, 1, 2][speed()], restart: restart(), time: time() }} />
       </Canvas3D>
       <View class="w-72 bg-card border-l border-border p-5 gap-4">
         <Text class="text-xl font-semibold text-card-foreground">灯光与动画</Text>
@@ -42,7 +47,10 @@ export function Lighting(props: { close: () => void }) {
         <Choices title="主光源" options={["平行光", "点光源", "聚光灯"]} value={lighting()} change={i => lighting.set(i)} />
         <Choices title="拆装速度" options={["半速", "原速", "倍速"]} value={speed()} change={i => speed.set(i)} />
         <Action primary label={playing() ? "暂停拆装" : "播放拆装"} onPress={() => playing.update(v => !v)} />
-        <Action label="回到首帧" onPress={() => { playing.set(false); restart.update(i => i + 1); }} />
+        <View class="flex-row gap-2">
+          <View class="flex-1"><Action label="回到首帧" onPress={() => seek(0)} /></View>
+          <View class="flex-1"><Action label="定位 1 秒" onPress={() => seek(1)} /></View>
+        </View>
         <Action label={shadows() ? "关闭阴影" : "开启阴影"} onPress={() => shadows.update(v => !v)} />
         <Action label={guides() ? "隐藏参考线" : "显示参考线"} onPress={() => guides.update(v => !v)} />
         <View class="flex-1" />

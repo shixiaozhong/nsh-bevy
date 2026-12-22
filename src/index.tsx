@@ -52,7 +52,7 @@ type Node =
 
 type Reader = { key: number; read: () => Node };
 type Patch = { interactive: boolean; revision: number; base: number; changed: { key: number; node: unknown }[]; removed: number[] };
-type Profile = { live: boolean; always: boolean; run: number; frames?: number; warmup?: number };
+type Profile = { inspect: boolean; live: boolean; always: boolean; run: number; frames?: number; warmup?: number };
 
 export interface Benchmark {
   /** Change this positive integer for each run. */
@@ -419,7 +419,7 @@ function createPointer(canvas: Canvas3DProps, view: () => Projection | null, orb
     return 0; // Reserved for a missing target, so a typo never frames the entire scene.
   }
   const interactive = () => !!(hoverListeners || clickListeners || gestures() || wheelListeners || menuListeners || canvas.onPointerMissed);
-  return { interactive, attach, hover, click, picked, move, leave, down, up, menu, wheel, press, models, find,
+  return { interactive, label, attach, hover, click, picked, move, leave, down, up, menu, wheel, press, models, find,
     rays, needsView: gestures };
 }
 
@@ -472,13 +472,25 @@ export interface RendererState {
 
 const Surface = gpuView<
   { anchors: Anchor[] | null; recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null; rays: RayRequest[] },
-  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[]; assets: AssetEvent[]; rays: RayResult[] }
+  { inspected: (Omit<SceneObjectInfo, "id" | "parent"> & { id: number; parent?: number })[]; projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[]; assets: AssetEvent[]; rays: RayResult[] }
 >("bevy.scene", {
   props: ["anchors", "recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus", "rays"],
-  events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models", "assets", "rays"],
+  events: ["inspected", "projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models", "assets", "rays"],
 });
 
+export interface SceneObjectInfo {
+  id: string;
+  parent?: string;
+  kind: "group" | "mesh" | "model" | "instances" | "physics" | "dynamic" | "fixed" | "particles";
+  position: Vec3;
+  visible: boolean;
+  velocity?: Vec3;
+  sleeping?: boolean;
+}
+
 export interface Canvas3DProps {
+  /** World-space snapshots of scene objects. No collection cost without a listener. */
+  onInspect?: (objects: SceneObjectInfo[]) => void;
   children?: JSX.Element;
   class?: string;
   testID?: string;
@@ -541,7 +553,7 @@ export function Canvas3D(props: Canvas3DProps) {
     return { interactive: pointer.interactive(), revision: ++revision, base, changed, removed };
   });
   const profile = computed(() => ({
-    live: !!props.onStats, always: props.renderMode === "always",
+    inspect: !!props.onInspect, live: !!props.onStats, always: props.renderMode === "always",
     run: props.benchmark?.run ?? 0, frames: props.benchmark?.frames, warmup: props.benchmark?.warmup,
   }));
   let seq = 0;
@@ -587,6 +599,9 @@ export function Canvas3D(props: Canvas3DProps) {
         anchors={props.camera || overlay.points().length || pointer.needsView() ? overlay.points() : null}
         rays={pointer.rays.requests()}
         onRays={pointer.rays.receive}
+        onInspected={items => props.onInspect?.(items.map(item => ({
+          ...item, id: pointer.label(item.id), parent: item.parent == null ? undefined : pointer.label(item.parent),
+        })))}
         onProjected={v => overlay.view.set(v)}
         recover={props.recover ?? 0}
         onLifecycle={info => props.onRendererState?.(info)}
@@ -664,10 +679,72 @@ export interface NativeComponentProps extends GroupProps {
 
 /** A transform group with a registered native Bevy component. */
 export function NativeComponent(props: NativeComponentProps) {
+  return nativeGroup(props, () => ({ name: props.name, params: props.params ?? {} }));
+}
+
+function nativeGroup(props: GroupProps, read: () => ExtensionCall) {
   const id = registerNode((id, parent) => ({
-    type: "group", id, local: local(props, parent), native: { name: props.name, params: props.params ?? {} },
+    type: "group", id, local: local(props, parent), native: read(),
   }), props);
   return <Parent.Provider value={id}>{props.children}</Parent.Provider>;
+}
+
+export interface PhysicsProps {
+  children?: JSX.Element;
+  gravity?: Vec3;
+  paused?: boolean;
+}
+
+/** One shared Rapier world per canvas. */
+export function Physics(props: PhysicsProps) {
+  return nativeGroup(props, () => ({
+    name: "physics", params: { gravity: props.gravity ?? [0, -9.81, 0], paused: props.paused ?? false },
+  }));
+}
+
+export interface RigidBodyProps extends GroupProps {
+  type?: "dynamic" | "fixed";
+  size?: Vec3;
+  radius?: number;
+  velocity?: Vec3;
+  angularVelocity?: Vec3;
+  restitution?: number;
+  friction?: number;
+  reset?: number;
+}
+
+export function RigidBody(props: RigidBodyProps) {
+  return nativeGroup(props, () => ({
+    name: "rigidBody", params: {
+      fixed: props.type === "fixed", size: props.size ?? [1, 1, 1], radius: props.radius,
+      velocity: props.velocity ?? [0, 0, 0], angular: props.angularVelocity ?? [0, 0, 0],
+      restitution: props.restitution ?? 0, friction: props.friction ?? 0.5, reset: props.reset ?? 0,
+    },
+  }));
+}
+
+export interface ParticleEmitterProps extends ObjectProps {
+  count?: number;
+  loop?: boolean;
+  lifetime?: number;
+  speed?: number;
+  radius?: number;
+  size?: number;
+  acceleration?: Vec3;
+  color?: string;
+  seed?: number;
+  restart?: number;
+}
+
+/** A single burst by default. Looping spreads count particles over each lifetime. */
+export function ParticleEmitter(props: ParticleEmitterProps) {
+  return nativeGroup(props, () => ({
+    name: "particles", params: {
+      count: props.count ?? 256, looping: props.loop ?? false, lifetime: props.lifetime ?? 1, speed: props.speed ?? 1,
+      radius: props.radius ?? 0.1, size: props.size ?? 0.05, acceleration: props.acceleration ?? [0, 0, 0],
+      color: props.color ?? "#FFFFFF", seed: props.seed ?? 1, restart: props.restart ?? 0,
+    },
+  }));
 }
 
 export interface ShaderMaterialProps {
@@ -748,6 +825,10 @@ export function ModelNode(props: ModelNodeProps) {
 export interface AnimationProps {
   /** Clip name or zero-based index from ModelInfo.animations. */
   clip: string | number;
+  /** Seek in seconds when this value changes. */
+  time?: number;
+  /** Cross-fade when switching between playing clips. */
+  fadeMs?: number;
   playing?: boolean;
   loop?: boolean;
   speed?: number;
@@ -778,6 +859,7 @@ export function GLTFModel(props: GLTFModelProps) {
     animation: props.animation ? {
       clip: props.animation.clip, playing: props.animation.playing ?? true, loop: props.animation.loop ?? true,
       speed: props.animation.speed ?? 1, restart: props.animation.restart ?? 0,
+      time: props.animation.time, fadeMs: props.animation.fadeMs ?? 0,
     } : undefined,
   }), props);
   return <Parts.Provider value={add}>{props.children}</Parts.Provider>;
@@ -1057,11 +1139,15 @@ export interface LineProps extends ObjectProps {
 }
 
 type GeometryData =
+  | { kind: "text"; text: string; height: number; depth: number }
   | ({ kind: "mesh" } & MeshData)
   | { kind: "line"; points: readonly Vec3[]; width: number; closed: boolean };
 
 function sameGeometry(a: GeometryData, b: GeometryData) {
   if (a === b) return true;
+  if (a.kind === "text" && b.kind === "text") {
+    return a.text === b.text && a.height === b.height && a.depth === b.depth;
+  }
   if (a.kind === "mesh" && b.kind === "mesh") {
     return a.positions === b.positions && a.indices === b.indices && a.uvs === b.uvs && a.normals === b.normals;
   }
@@ -1072,9 +1158,25 @@ function meshData(props: MeshData): GeometryData {
   return { kind: "mesh", positions: props.positions, indices: props.indices, normals: props.normals, uvs: props.uvs };
 }
 
+export interface Text3DProps extends SolidProps {
+  text: string;
+  height?: number;
+  depth?: number;
+}
+
+export function Text3D(props: Text3DProps) {
+  return geometry(props, () => ({
+    kind: "text", text: props.text, height: props.height ?? 1, depth: props.depth ?? 0.1,
+  }));
+}
+
 export function Mesh(props: MeshProps) {
+  return geometry(props, () => meshData(props));
+}
+
+function geometry(props: SolidProps, read: () => GeometryData) {
   const material = useMaterial(props, true);
-  const data = computed(() => meshData(props));
+  const data = computed(read);
   registerNode((id, parent) => ({
     type: "geometry", id, local: local(props, parent), data: data(),
     surface: material.surface(), material: paint(material(), props.color),

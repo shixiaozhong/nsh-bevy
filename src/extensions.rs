@@ -43,7 +43,7 @@ pub(crate) fn install(app: &mut App) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-enum Kind {
+pub(crate) enum Kind {
     Component,
     Surface,
     Effect,
@@ -59,7 +59,7 @@ struct Catalog {
     error: Option<String>,
 }
 
-fn define<P: DeserializeOwned + 'static, T: Send + Sync + 'static>(
+pub(crate) fn define<P: DeserializeOwned + 'static, T: Send + Sync + 'static>(
     app: &mut App,
     kind: Kind,
     name: &str,
@@ -181,7 +181,26 @@ impl std::fmt::Debug for Requests {
 }
 
 impl Requests {
+    pub fn needs_simulation(&self) -> bool {
+        self.calls.iter().any(|(slot, call)| {
+            matches!(slot, Slot::Group(_))
+                && matches!(call.name.as_str(), "physics" | "rigidBody" | "particles")
+        })
+    }
+
     pub fn add(&mut self, slot: Slot, call: Call) -> Result<(), String> {
+        if slot.kind() == Kind::Component && matches!(call.name.as_str(), "physics" | "particles") {
+            let limit = if call.name == "physics" { 1 } else { 16 };
+            if self
+                .calls
+                .iter()
+                .filter(|(key, v)| key.kind() == Kind::Component && v.name == call.name)
+                .count()
+                >= limit
+            {
+                return Err(format!("每个画布最多允许 {limit} 个 {}", call.name));
+            }
+        }
         if self.calls.insert(slot, call).is_some() {
             return Err("同一画布只能挂载一个后处理".into());
         }

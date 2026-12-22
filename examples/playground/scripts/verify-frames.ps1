@@ -27,6 +27,8 @@ function Assert-CanvasChange {
 }
 
 Assert-CanvasChange studio disassembled
+Assert-CanvasChange studio seek
+Assert-CanvasChange seek seek-still -Stable
 Assert-CanvasChange disassembled paused -Stable
 Assert-CanvasChange studio restarted -Stable
 Assert-CanvasChange restarted unshadowed
@@ -53,3 +55,10 @@ Assert-CanvasChange ext-side ext-restored -Stable
 Assert-CanvasChange ext-restored ext-effect
 Assert-CanvasChange ext-effect ext-rebuilt -Stable
 Assert-CanvasChange ext-restored ext-clear -Stable
+Assert-CanvasChange sim-ready sim-rest
+Assert-CanvasChange sim-rest sim-sparks
+Assert-CanvasChange sim-sparks sim-moving
+Assert-CanvasChange sim-rest sim-off -Stable
+Assert-CanvasChange sim-ready sim-reset -Stable
+Assert-CanvasChange sim-reset sim-focus
+Assert-CanvasChange sim-reset sim-wide -Stable

@@ -1,6 +1,7 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
   type NativeComponentProps, type ShaderMaterialProps, type PostProcessProps, type RenderTextureProps,
+  type PhysicsProps, type RigidBodyProps, type ParticleEmitterProps, type Text3DProps, type SceneObjectInfo,
   type AssetResource, type InstanceUpdate, type MeshData, useTexture, useGLTF,
   type ClippingPlane, type CameraEffects, type SceneBudgetProps, type SceneDocument,
   type Html3DProps, type TransformControlsProps, type AngleMeasureProps, type DistanceMeasureProps,
@@ -15,6 +16,12 @@ import {
 } from "../src/index";
 
 const eye = [4, 5, 6] as const satisfies Vec3;
+export const physics: PhysicsProps = { gravity: [0, -5, 0], paused: true };
+export const body: RigidBodyProps = { type: "fixed", size: eye, angularVelocity: eye };
+export const emitter: ParticleEmitterProps = { loop: true, count: 100, lifetime: 2, color: "#FFCC00" };
+export const caption: Text3DProps = { text: "NSH", depth: 0.1, height: 0.6 };
+// @ts-expect-error Only dynamic and fixed bodies are supported.
+const invalidBody: RigidBodyProps = { type: "cloth" };
 const turntable: NativeComponentProps = { name: "turntable", params: { angle: 1 }, position: eye };
 const shader: ShaderMaterialProps = { name: "bands", uniforms: { frequency: 2, color: "#223344", accent: "#ffffff" } };
 const post: PostProcessProps = { name: "duotone", uniforms: { strength: 0.6, light: "#ffffff", dark: "#113355" } };
@@ -70,6 +77,7 @@ async function queryScene() {
 }
 const props: Canvas3DProps = {
   camera,
+  onInspect: (objects: SceneObjectInfo[]) => objects.map(o => o.velocity ?? o.position),
   renderMode: "demand",
   recover: 0,
   onRendererState(info: RendererState) {
@@ -93,7 +101,7 @@ const props: Canvas3DProps = {
     if (counters[0] > 0) camera.fit();
   },
 };
-const animation = { clip: "Disassemble", playing: true, loop: false } satisfies AnimationProps;
+const animation = { clip: "Disassemble", playing: true, loop: false, time: 0.5, fadeMs: 350 } satisfies AnimationProps;
 const model: GLTFModelProps = {
   src: "pump.glb", animation,
   onLoad(info: ModelInfo) {

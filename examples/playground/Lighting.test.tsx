@@ -14,6 +14,9 @@ test("animated glTF with directional shadows, local lights and helpers", async (
   await app.press("暂停拆装");
   await shot("disassembled");
   await shot("paused");
+  await app.press("定位 1 秒");
+  await shot("seek");
+  await shot("seek-still");
   await app.press("回到首帧");
   await shot("restarted");
   await app.press("关闭阴影");

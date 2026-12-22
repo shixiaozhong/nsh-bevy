@@ -1,0 +1,371 @@
+//! NativeComponent adapters for Rapier and Sprinkles. NSH owns the outer frame loop.
+use crate::extensions::{Kind, define, register_component};
+use bevy::prelude::*;
+use bevy_rapier3d::prelude::*;
+use bevy_sprinkles::prelude::*;
+use serde::Deserialize;
+
+#[derive(Default, Resource)]
+pub(crate) struct Active(pub bool);
+
+pub fn inspect(world: &mut World, graph: &crate::graph::Graph) -> serde_json::Value {
+    use crate::picking::Target;
+    let mut query = world.query::<(Entity, &Target, &GlobalTransform)>();
+    let mut objects = Vec::new();
+    for (entity, target, transform) in query.iter(world) {
+        let id = target.0;
+        let entity = world.entity(entity);
+        let kind = if let Some(body) = entity.get::<RigidBody>() {
+            if *body == RigidBody::Fixed {
+                "fixed"
+            } else {
+                "dynamic"
+            }
+        } else if entity.contains::<Emitter>() {
+            "particles"
+        } else if entity.contains::<Physics>() {
+            "physics"
+        } else if graph.groups.contains_key(&id) {
+            "group"
+        } else if graph.batches.contains_key(&id) {
+            "instances"
+        } else if entity.contains::<Mesh3d>() {
+            "mesh"
+        } else {
+            "model"
+        };
+        let mut item = serde_json::json!({
+            "id":id,"kind":kind,"position":transform.translation().to_array(),
+            "visible":entity.get::<InheritedVisibility>().is_none_or(|v|v.get())
+        });
+        if let Some(parent) = entity
+            .get::<ChildOf>()
+            .and_then(|p| world.get::<Target>(p.parent()))
+        {
+            item["parent"] = parent.0.into();
+        }
+        if let Some(v) = entity.get::<Velocity>() {
+            item["velocity"] = v.linear.to_array().into();
+        }
+        if let Some(s) = entity.get::<Sleeping>() {
+            item["sleeping"] = s.sleeping.into();
+        }
+        objects.push(item);
+    }
+    objects.sort_unstable_by_key(|item| item["id"].as_u64());
+    objects.into()
+}
+
+#[derive(Component, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Physics {
+    gravity: [f32; 3],
+    paused: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Body {
+    fixed: bool,
+    size: [f32; 3],
+    radius: Option<f32>,
+    velocity: [f32; 3],
+    angular: [f32; 3],
+    restitution: f32,
+    friction: f32,
+    #[serde(rename = "reset")]
+    _reset: u32,
+}
+
+#[derive(Component)]
+struct Origin(Transform);
+
+// Scene updates replay every group. Only teleport when the declared pose changes.
+pub fn keep_pose(world: &mut World, entity: Entity, pose: Transform, parent: Entity) -> bool {
+    let same_parent = world.get::<ChildOf>(entity).map(ChildOf::parent) == Some(parent);
+    let Some(mut origin) = world.get_mut::<Origin>(entity) else {
+        return false;
+    };
+    if same_parent && origin.0 == pose {
+        return true;
+    }
+    origin.0 = pose;
+    if let Some(mut sleeping) = world.get_mut::<Sleeping>(entity) {
+        sleeping.sleeping = false;
+    }
+    false
+}
+
+fn bounded(v: [f32; 3]) -> bool {
+    v.iter().all(|x| x.abs() <= 1000.)
+}
+
+fn configure(
+    settings: Query<&Physics>,
+    bodies: Query<(), With<Origin>>,
+    mut contexts: Query<&mut RapierConfiguration>,
+) {
+    let settings = settings.iter().next();
+    let gravity = settings.map_or(Vec3::new(0., -9.81, 0.), |s| s.gravity.into());
+    let active = !bodies.is_empty() && !settings.is_some_and(|s| s.paused);
+    for mut context in &mut contexts {
+        if context.gravity != gravity {
+            context.gravity = gravity;
+        }
+        if context.physics_pipeline_active != active {
+            context.physics_pipeline_active = active;
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Particles {
+    count: u32,
+    looping: bool,
+    lifetime: f32,
+    speed: f32,
+    radius: f32,
+    size: f32,
+    acceleration: [f32; 3],
+    color: String,
+    seed: u32,
+    #[serde(rename = "restart")]
+    _restart: u32,
+}
+
+#[derive(Component)]
+struct Emitter {
+    child: Entity,
+    playing: bool,
+}
+
+impl Particles {
+    fn validate(self) -> Result<(Self, Vec4), String> {
+        if !(1..=8192).contains(&self.count)
+            || !(0.05..=60.).contains(&self.lifetime)
+            || !(0.0..=1000.).contains(&self.speed)
+            || !(0.001..=1000.).contains(&self.radius)
+            || !(0.001..=100.).contains(&self.size)
+            || !bounded(self.acceleration)
+        {
+            return Err("粒子数量、速率、寿命或尺寸超出范围".into());
+        }
+        let c = LinearRgba::from(crate::material::rgb(&self.color)?);
+        Ok((self, Vec4::new(c.red, c.green, c.blue, 1.)))
+    }
+
+    fn asset(&self, color: Vec4) -> ParticlesAsset {
+        let mut emitter = EmitterData::default();
+        emitter.time.lifetime = self.lifetime;
+        emitter.time.fixed_seed = Some(self.seed);
+        emitter.time.one_shot = !self.looping;
+        emitter.time.explosiveness = if self.looping { 0. } else { 1. };
+        emitter.emission.particles_amount = self.count;
+        emitter.emission.shape = EmissionShape::Sphere {
+            radius: self.radius,
+        };
+        emitter.velocities.initial_velocity = ParticleRange::new(self.speed, self.speed);
+        emitter.velocities.spread = 180.;
+        emitter.accelerations.gravity = self.acceleration.into();
+        emitter.scale.range = ParticleRange::new(self.size, self.size);
+        emitter.colors.initial_color = SolidOrGradientColor::Solid {
+            color: color.to_array(),
+        };
+        emitter.draw_pass.mesh = ParticleMesh::default_quad();
+        emitter.draw_pass.transform_align = Some(TransformAlign::Billboard);
+        emitter.draw_pass.shadow_caster = false;
+        let travel = self.speed * self.lifetime
+            + Vec3::from(self.acceleration).length() * self.lifetime.powi(2) * 0.5;
+        emitter.draw_pass.visibility_aabb.half_extents =
+            bevy::math::Vec3A::splat(self.radius + self.size + travel);
+        ParticlesAsset::new(
+            "nsh-emitter".into(),
+            ParticlesDimension::D3,
+            default(),
+            vec![emitter],
+            vec![],
+            false,
+            default(),
+        )
+    }
+}
+
+fn activity(
+    settings: Query<&Physics>,
+    bodies: Query<(&RigidBody, &Sleeping), With<Origin>>,
+    emitters: Query<&Emitter>,
+    mut active: ResMut<Active>,
+) {
+    let paused = settings.iter().any(|p| p.paused);
+    active.0 = emitters.iter().any(|effect| effect.playing)
+        || (!paused
+            && bodies
+                .iter()
+                .any(|(body, sleep)| *body == RigidBody::Dynamic && !sleep.sleeping));
+}
+
+pub struct Simulation;
+impl Plugin for Simulation {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Active>()
+            .add_plugins((
+                RapierPhysicsPlugin::<NoUserData>::default(),
+                SprinklesPlugin,
+            ))
+            .insert_resource(TimestepMode::Variable {
+                max_dt: 1. / 30.,
+                time_scale: 1.,
+                substeps: 2,
+            })
+            .add_systems(Update, configure)
+            .add_systems(Last, activity);
+        register_component(app, "physics", |s: Physics| {
+            if !bounded(s.gravity) {
+                return Err("无效的重力向量".into());
+            }
+            Ok(s)
+        });
+        define(
+            app,
+            Kind::Component,
+            "rigidBody",
+            |p: Body| {
+                if !p.size.iter().all(|v| (0.001..=1000.).contains(v))
+                    || p.radius.is_some_and(|v| !(0.001..=1000.).contains(&v))
+                    || !bounded(p.velocity)
+                    || !bounded(p.angular)
+                    || !(0.0..=1.).contains(&p.restitution)
+                    || !(0.0..=10.).contains(&p.friction)
+                {
+                    return Err("刚体形状或运动参数无效".into());
+                }
+                Ok(p)
+            },
+            |world, e, p| {
+                let pose = world
+                    .get::<Origin>(e)
+                    .map_or_else(|| *world.get::<Transform>(e).unwrap(), |origin| origin.0);
+                let collider = match p.radius {
+                    Some(r) => Collider::ball(r),
+                    None => Collider::cuboid(p.size[0] * 0.5, p.size[1] * 0.5, p.size[2] * 0.5),
+                };
+                world.entity_mut(e).insert((
+                    Origin(pose),
+                    pose,
+                    if p.fixed {
+                        RigidBody::Fixed
+                    } else {
+                        RigidBody::Dynamic
+                    },
+                    collider,
+                    Restitution::coefficient(p.restitution),
+                    Friction::coefficient(p.friction),
+                    Sleeping::default(),
+                    Velocity {
+                        linear: p.velocity.into(),
+                        angular: p.angular.into(),
+                    },
+                ));
+                Box::new(|world, e| {
+                    if let Ok(mut entity) = world.get_entity_mut(e) {
+                        entity.remove::<(
+                            Origin,
+                            RigidBody,
+                            Collider,
+                            Restitution,
+                            Friction,
+                            Sleeping,
+                            Velocity,
+                        )>();
+                    }
+                })
+            },
+        );
+        define(
+            app,
+            Kind::Component,
+            "particles",
+            Particles::validate,
+            |world, e, (p, color)| {
+                if let Some(old) = world.get::<Emitter>(e) {
+                    world.despawn(old.child);
+                }
+                let handle = world
+                    .resource_mut::<Assets<ParticlesAsset>>()
+                    .add(p.asset(color));
+                let child = world
+                    .spawn((Particles3d(handle), ChildOf(e)))
+                    .observe(move |_: On<Finished>, mut effects: Query<&mut Emitter>| {
+                        if let Ok(mut effect) = effects.get_mut(e) {
+                            effect.playing = false;
+                        }
+                    })
+                    .id();
+                world.entity_mut(e).insert(Emitter {
+                    child,
+                    playing: true,
+                });
+                Box::new(move |world, e| {
+                    if let Ok(mut entity) = world.get_entity_mut(e) {
+                        entity.remove::<Emitter>();
+                        world.despawn(child);
+                    }
+                })
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unrelated_updates_preserve_dynamic_transforms_and_sleep() {
+        let mut world = World::new();
+        let parent = world.spawn_empty().id();
+        let initial = Transform::from_xyz(0., 2., 0.);
+        let entity = world
+            .spawn((
+                ChildOf(parent),
+                Origin(initial),
+                Transform::IDENTITY,
+                Sleeping {
+                    sleeping: true,
+                    ..default()
+                },
+            ))
+            .id();
+        assert!(keep_pose(&mut world, entity, initial, parent));
+        assert!(world.get::<Sleeping>(entity).unwrap().sleeping);
+        let next = Transform::from_xyz(1., 1., 1.);
+        assert!(!keep_pose(&mut world, entity, next, parent));
+        assert_eq!(world.get::<Origin>(entity).unwrap().0, next);
+        assert!(!world.get::<Sleeping>(entity).unwrap().sleeping);
+    }
+
+    #[test]
+    fn single_bursts_and_looping_emitters_use_distinct_spawning_modes() {
+        for looping in [false, true] {
+            let mut spec = Particles {
+                count: 40,
+                looping,
+                lifetime: 1.,
+                speed: 1.,
+                radius: 0.2,
+                size: 0.1,
+                acceleration: [0.; 3],
+                color: "#223344".into(),
+                seed: 42,
+                _restart: 0,
+            };
+            let asset = spec.asset(Vec4::ONE);
+            let emitter = &asset.emitters[0];
+            assert_eq!(emitter.time.one_shot, !looping);
+            assert_eq!(emitter.time.fixed_seed, Some(42));
+            assert_eq!(emitter.emission.particles_amount, 40);
+            spec.count = 8193;
+            assert!(spec.validate().is_err());
+        }
+    }
+}

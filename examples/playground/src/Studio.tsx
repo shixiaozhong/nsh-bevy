@@ -8,6 +8,7 @@ import { Action, Choices } from "./ui";
 import { Twin } from "./Twin";
 import { RuntimeLab } from "./RuntimeLab";
 import { Extensions } from "./Extensions";
+import { Simulation } from "./Simulation";
 
 export function Studio(props: { close: () => void }) {
   const tab = signal(0);
@@ -16,7 +17,7 @@ export function Studio(props: { close: () => void }) {
       <View class="flex-row items-center p-3 gap-4 bg-card border-b border-border">
         <View class="w-24"><Action label="返回场景" onPress={props.close} /></View>
         <View class="flex-1">
-          <Choices title="应用实验室" options={["数字孪生","变换编辑","装配检查","画质","场景调度","存档","运行时","扩展"]} value={tab()} change={i => tab.set(i)} />
+          <Choices title="应用实验室" options={["数字孪生","变换编辑","装配检查","画质","场景调度","存档","运行时","扩展","模拟"]} value={tab()} change={i => tab.set(i)} />
         </View>
       </View>
       <If when={tab() === 0}><Twin /></If>
@@ -27,6 +28,7 @@ export function Studio(props: { close: () => void }) {
       <If when={tab() === 5}><Archive /></If>
       <If when={tab() === 6}><RuntimeLab /></If>
       <If when={tab() === 7}><Extensions /></If>
+      <If when={tab() === 8}><Simulation /></If>
     </View>
   );
 }

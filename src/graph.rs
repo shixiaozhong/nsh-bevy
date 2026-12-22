@@ -189,7 +189,7 @@ pub struct SceneData {
     groups: Vec<(u32, Local)>,
     models: Vec<ModelSpec>,
     preloads: Vec<crate::preload::Preload>,
-    extensions: Requests,
+    pub(crate) extensions: Requests,
     shadows: bool,
     color: Color,
     decor: Vec<Decoration>,
@@ -784,7 +784,9 @@ impl Graph {
                 .unwrap_or_else(|| world.spawn((Visibility::default(), Target(id))).id());
             let transform = local.transform(Vec3::ONE);
             let parent = local.parent(self);
-            crate::tween::sync(world, entity, parent, transform, local.transition);
+            if !crate::simulation::keep_pose(world, entity, transform, parent) {
+                crate::tween::sync(world, entity, parent, transform, local.transition);
+            }
             self.groups.insert(id, entity);
         }
         let mut old_models = std::mem::take(&mut self.models);
@@ -927,6 +929,29 @@ mod tests {
     use serde_json::json;
     fn solid(id: u32) -> serde_json::Value {
         json!({"type":"solid","id":id,"shape":"box","local":{},"size":[1,1,1],"material":{"color":"#2288ff","metalness":0,"roughness":0.55,"opacity":1}})
+    }
+
+    #[test]
+    fn simulation_is_opt_in_and_has_one_gravity_source_per_canvas() {
+        let group = |id, name: &str| json!({"type":"group","local":{},"id":id,"native":{"name":name,"params":{}}});
+        let physics = group(1, "physics");
+        assert!(
+            !SceneData::parse(&json!([solid(1), group(2, "turntable")]))
+                .unwrap()
+                .extensions
+                .needs_simulation()
+        );
+        assert!(SceneData::parse(&json!([physics, group(2, "physics")])).is_err());
+        for name in ["physics", "rigidBody", "particles"] {
+            assert!(
+                SceneData::parse(&json!([group(1, name)]))
+                    .unwrap()
+                    .extensions
+                    .needs_simulation()
+            );
+        }
+        let emitters: Vec<_> = (1..=17).map(|id| group(id, "particles")).collect();
+        assert!(SceneData::parse(&json!(emitters)).is_err());
     }
 
     #[test]

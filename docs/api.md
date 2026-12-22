@@ -10,6 +10,7 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、MeshData、LineProps、Vec2、InstancesProps、InstanceUpdate、StandardMaterialProps |
 | 资源预加载 | useGLTF、useTexture | AssetResource |
 | 原生扩展 | NativeComponent、ShaderMaterial、PostProcess、RenderTexture | NativeComponentProps、ShaderMaterialProps、PostProcessProps、RenderTextureProps |
+| 模拟和立体文字 | Physics、RigidBody、ParticleEmitter、Text3D | PhysicsProps、RigidBodyProps、ParticleEmitterProps、Text3DProps、SceneObjectInfo |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
 | 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
 | 场景参考 | Ground、Grid、Axes | 世界坐标，Y 向上 |
@@ -108,6 +109,36 @@ const hits = await camera.raycastAll({ origin: [0, 0, 8], direction: [0, 0, -1] 
 - `onPointerDown`、`onPointerUp` 对应桌面主键，`onDoubleClick` 依据 NSH 的连续点击次数，第二次点击仍触发 `onClick`。右键用 `onContextMenu`。滚轮用 `onWheel`，事件含 `wheelDelta` 和 `wheelMode`，在处理函数中调用 `stopPropagation()` 可阻止当前滚轮操作继续控制轨道相机。
 - 在 `onPointerDown` 中调用 `e.setPointerCapture()` 使后续移动和释放交给当前节点。调用 `e.releasePointerCapture()` 可提前解除，主键释放和对象卸载也会结束捕获。捕获范围是画布接收到的单鼠标事件。
 - 注册 `onDragStart`、`onDrag` 或 `onDragEnd` 可自动捕获。移动超过 4 个逻辑点开始拖拽，抑制点击和相机旋转。捕获期间 `position` 是按下时的命中点，`screen` 是当前逻辑坐标，`dragDelta` 为从起点累计的世界位移，平面平行于按下时的视口。用初始位置加累计位移，存在父级变换时先换算到父坐标系。
+
+## 物理、粒子和立体文字
+
+```tsx
+<Canvas3D onInspect={items => objects.set(items)}>
+  <Camera3D position={[0, 0, 7]} />
+  <Text3D id="title" text="NSH" position={[0, 2, 0]} height={0.65} depth={0.18} />
+  <Physics gravity={[0, -9.81, 0]} paused={paused()}>
+    <RigidBody id="ball" position={[0, 1, 0]} radius={0.45} reset={reset()}>
+      <Sphere radius={0.45} color="#F5A14C" />
+    </RigidBody>
+    <RigidBody type="fixed" position={[0, -1, 0]} size={[5, 0.2, 2]}>
+      <Box size={[5, 0.2, 2]} />
+    </RigidBody>
+  </Physics>
+  <ParticleEmitter position={[1, 0, 0]} count={240} lifetime={1.2} loop color="#60F6CD" />
+</Canvas3D>
+```
+
+- 每个画布共享一个物理世界。可选的 `Physics` 最多一个，默认重力为 [0, −9.81, 0]。暂停只影响刚体。动态物体休眠后可停止按需绘制。建议采用米、秒和弧度，保持父级坐标系静止，避免在刚体上同时使用变换补间。
+- `RigidBody` 默认动态，`type="fixed"` 固定位置。碰撞体独立于子网格，默认单位立方体。`size` 给出盒子全长，设置 `radius` 时改用球体，尺寸范围 0.001 到 1000。初始 `velocity` 和 `angularVelocity` 默认全零，向量各分量及重力分量绝对值最多 1000。`restitution` 为 0 到 1，默认 0。`friction` 为 0 到 10，默认 0.5。修改刚体参数或递增 `reset` 会恢复声明的初始姿态和速度。无关的场景更新保留当前运动状态。
+- `ParticleEmitter` 默认一次发射 256 个粒子。`loop` 将发射分散到每个生命周期并循环，`restart` 变化时重新发射。每画布最多 16 个发射器，`count` 为 1 到 8192，`lifetime` 为 0.05 到 60 秒，默认 1。初速度 `speed` 为 0 到 1000，默认 1。球形发射区 `radius` 默认 0.1，范围 0.001 到 1000。朝向相机的粒子边长 `size` 默认 0.05，范围 0.001 到 100。可设置 `acceleration`、十六进制 `color` 和随机种子 `seed`。单个粒子不参与拾取或刚体碰撞。
+- `Text3D` 生成以字形包围盒为中心的挤出网格，支持变换、材质颜色、相机聚焦和拾取。`height` 默认 1，`depth` 默认 0.1，两者范围 0.001 到 100。仅支持 Bevy 内置字体覆盖的单行文字，最长 64 个字符且最多 10 万个顶点，不提供纹理 UV。中文和屏幕标注使用 `Label3D`。
+- 画布第一次挂载模拟组件时启用相应插件。若此时已有普通场景，会重建一次 Bevy 世界并重放最新声明。需要保留运行状态时请在初始场景就挂载 `Physics`。
+
+### 场景调试和动画定位
+
+`Canvas3D.onInspect` 返回按注册顺序排列的 `SceneObjectInfo[]`，包含对象 ID、可选父级 ID、类型、世界位置和继承可见性。刚体还报告线速度和休眠状态。建议设置唯一的字符串 ID。实例批次和 glTF 模型各返回一条记录。运动时约每 150 毫秒采样一次，静止时补发最后状态。没有订阅时不采集。面板示例见 [Simulation.tsx](../examples/playground/src/Simulation.tsx)。
+
+`GLTFModel` 的 `animation.time` 以秒为单位，在值变化、切换片段或重播时定位，超出片长时取片尾。用 `animation={{ clip: "Disassemble", playing: false, time: 1 }}` 查看第 1 秒的姿态。两个播放中的片段可通过 `fadeMs` 交叉淡化，默认直接切换，最长 60000 毫秒。过渡中暂停时保留目标片段的当前时间，结束混合。
 
 ## 扩展机制与自定义材质
 
@@ -297,9 +328,11 @@ export function Probe() {
 
 `ExtensionBench.test.tsx` 在固定尺寸画布上依次测量标准材质、条纹材质、条纹加副相机与双色调、卸载后恢复标准材质四种状态。每种状态预热 12 帧，采样 60 帧。记录 CPU、GPU 队列区间和资产计数，检查副相机图像已创建、卸载后图像和标准材质数量恢复。计数只反映 Bevy 主世界的对应资产。
 
+`SimulationBench.test.tsx` 以相同的预热和采样帧数，依次测量 24 个暂停刚体、24 个动态刚体、动态刚体叠加容量为 1024 的循环粒子、卸载粒子并复位刚体四种状态。随后重复装卸粒子，检查实体数量恢复，第二次卸载后图像缓存不再增长。测量会强制请求绘制，暂停一组的帧率不代表静止场景会持续刷新。
+
 ## 本地验证
 
-Windows 上可直接运行 `.\dev.ps1 verify` 完成下列检查。该命令还覆盖应用实验室的六个场景和画布采样比对。独立源码包的验证另见[本地分发](distribution.md)。
+Windows 上可直接运行 `.\dev.ps1 verify` 完成下列检查。该命令还覆盖应用实验室的九个场景和画布采样比对。独立源码包的验证另见[本地分发](distribution.md)。
 
 在宿主机器安装项目约定的 NSH CLI、Rust MSVC 和 Windows SDK，确认支持 DX12。从仓库根目录运行以下命令。TypeScript 命令使用可用的本地 tsc，不需要更改全局配置。
 
@@ -314,7 +347,8 @@ cargo clippy --locked --all-targets -- -D warnings
 [类型测试](../tests/public-api.ts)覆盖常用的组件组合、只读坐标和事件字段，也拒绝缺少片段的动画、错误坐标长度和不支持的形状。Windows 测试覆盖以下场景。
 
 - App.test 验证场景入口、播放和重置。
-- Lighting.test 从 GLB 中读取 Disassemble，检查播放、暂停、回到首帧、阴影、辅助线和光源切换。
+- Lighting.test 从 GLB 中读取 Disassemble，检查播放、暂停、按秒定位、回到首帧、阴影、辅助线和光源切换。
+- Simulation.test 验证落球碰撞、休眠、粒子开关、重置、立体文字拾取与调试器聚焦。
 - Field.test 将阵列从 256 个扩到 10000 个，核对中心成员索引、共享材质和缩容。
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
 - Runtime.test 验证帧订阅、按 ID 查询、原生补间、批量写入、恢复最新声明和旧句柄失效。verify-frames.ps1 对比暂停后护罩升降的画布采样。

@@ -37,6 +37,8 @@ pub struct Scene {
     textures: crate::texture::Cache,
     snapshot: Snapshot,
     monitor: Monitor,
+    inspect: bool,
+    inspected: Option<Duration>,
     invalid: Option<String>,
     asset_failed: bool,
     anchors: Option<Vec<crate::projection::Anchor>>,
@@ -57,6 +59,7 @@ pub struct Scene {
     report: bool,
     settle_frames: u8,
     speed: f32,
+    simulation: bool,
     playing: bool,
     angle: f32,
     last: Option<Duration>,
@@ -117,8 +120,11 @@ fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
 impl Scene {
     fn initialize(&mut self, cx: &GpuContext<'_>) {
         let replacing = self.connection.is_some();
-        self.monitor.reset_device();
+        if replacing {
+            self.monitor.reset_device();
+        }
         self.projected = None;
+        self.inspected = None;
         self.textures = default();
         self.graph = None;
         self.apps = None;
@@ -135,8 +141,10 @@ impl Scene {
             self.invalid = None;
             self.asset_failed = false;
         }
-        self.hover = None;
-        self.click = None;
+        if replacing {
+            self.hover = None;
+            self.click = None;
+        }
         self.report = true;
         self.generation += 1;
         self.wake = Some(cx.waker());
@@ -179,6 +187,9 @@ impl Scene {
         pools.task_pool_options.compute.max_threads = 1;
         app.add_plugins(
             DefaultPlugins
+                .build()
+                // NSH already owns the process logger.
+                .disable::<bevy::log::LogPlugin>()
                 .set(pools)
                 .set(AssetPlugin {
                     file_path: assets.to_string_lossy().into_owned(),
@@ -200,6 +211,9 @@ impl Scene {
         .add_systems(bevy::app::Update, crate::tween::advance)
         .add_systems(Last, crate::picking::track_small_faces)
         .insert_resource(ClearColor(Color::linear_rgb(0.047, 0.075, 0.135)));
+        if self.simulation {
+            app.add_plugins(crate::simulation::Simulation);
+        }
         if let Err(message) = crate::extensions::install(&mut app) {
             self.failure = Some(message);
             return;
@@ -246,7 +260,12 @@ impl Scene {
 
 impl GpuRenderer for Scene {
     fn prepare(&mut self, cx: &GpuContext<'_>) {
-        self.initialize(cx);
+        // The host may deliver the first scene after prepare. Wait for its plugin
+        // requirements so a plain canvas never starts a physics or particle world.
+        self.wake = Some(cx.waker());
+        if self.pending.is_some() {
+            self.initialize(cx);
+        }
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
@@ -257,6 +276,11 @@ impl GpuRenderer for Scene {
                 match self.snapshot.update(value.unwrap_or(&JsonValue::Null)) {
                     Ok(data) => {
                         self.monitor.decode_ms = start.elapsed().as_secs_f64() * 1000.;
+                        if !self.simulation && data.scene.extensions.needs_simulation() {
+                            self.simulation = true;
+                            // Bevy plugin registration closes at App::finish.
+                            self.rebuild = self.apps.is_some();
+                        }
                         self.pending = Some(data);
                         self.invalid = None;
                     }
@@ -351,7 +375,13 @@ impl GpuRenderer for Scene {
                     }
                 }
             }
-            "profile" => self.monitor.configure(value),
+            "profile" => {
+                self.inspect = value.is_some_and(|p| p["inspect"] == true);
+                if !self.inspect {
+                    self.inspected = None;
+                }
+                self.monitor.configure(value);
+            }
             "speed" => {
                 self.speed = value
                     .and_then(JsonValue::as_f64)
@@ -394,10 +424,12 @@ impl GpuRenderer for Scene {
                 cx = cx.with_waker(wake);
             }
             self.initialize(&cx);
-            frame.emit(
-                "lifecycle",
-                serde_json::json!({"state":"recovering","generation":self.generation}),
-            );
+            if self.generation > 1 {
+                frame.emit(
+                    "lifecycle",
+                    serde_json::json!({"state":"recovering","generation":self.generation}),
+                );
+            }
         }
         if self.fault(frame) {
             return;
@@ -543,7 +575,13 @@ impl GpuRenderer for Scene {
             self.fault(frame);
             return;
         }
+        let was_playing = self.playing;
         self.playing = apps.main.world().resource::<crate::tween::Active>().0
+            || apps
+                .main
+                .world()
+                .get_resource::<crate::simulation::Active>()
+                .is_some_and(|a| a.0)
             || graph.playing(apps.main.world());
         if !self.loading
             && let Some(command) = self.focus.take()
@@ -597,6 +635,19 @@ impl GpuRenderer for Scene {
         if self.invalid.is_none() && self.view_error.is_none() {
             let busy = self.loading || self.preloading || self.view_dirty || self.settle_frames > 0;
             let idle = !busy && !self.playing && self.speed == 0.;
+            if self.inspect
+                && !busy
+                && (self
+                    .inspected
+                    .is_none_or(|t| frame.time().saturating_sub(t) >= Duration::from_millis(150))
+                    || (idle && (was_playing || self.report)))
+            {
+                self.inspected = Some(frame.time());
+                frame.emit(
+                    "inspected",
+                    crate::simulation::inspect(apps.main.world_mut(), graph),
+                );
+            }
             self.monitor
                 .finish(frame, apps.main.world(), graph, started, busy, idle);
         } else {

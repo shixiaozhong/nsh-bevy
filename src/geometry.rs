@@ -18,6 +18,11 @@ enum Input {
         normals: Option<Vec<[f32; 3]>>,
         uvs: Option<Vec<[f32; 2]>>,
     },
+    Text {
+        text: String,
+        height: f32,
+        depth: f32,
+    },
     Line {
         points: Vec<[f32; 3]>,
         width: f32,
@@ -128,6 +133,54 @@ impl Input {
                         .map_err(|e| format!("Mesh 切线生成失败：{e}"))?;
                 }
                 n
+            }
+            Self::Text {
+                text,
+                height,
+                depth,
+            } => {
+                if text.trim().is_empty()
+                    || text.chars().count() > 64
+                    || !(0.001..=100.).contains(&height)
+                    || !(0.001..=100.).contains(&depth)
+                {
+                    return Err(
+                        "Text3D 需要 1 到 64 个字符，高度与厚度应在 0.001 到 100 之间".into(),
+                    );
+                }
+                use meshtext::{MeshGenerator, MeshText, TextSection};
+                let mut generator = MeshGenerator::new(bevy::text::DEFAULT_FONT_DATA);
+                for ch in text.chars() {
+                    if ch.is_control() || generator.font().glyph_index(ch).is_none() {
+                        return Err(format!(
+                            "Text3D 内置字体不含字符 {ch:?}，多语言标注请使用 Label3D"
+                        ));
+                    }
+                }
+                let section: MeshText = generator
+                    .generate_section(&text, false, None)
+                    .map_err(|e| format!("Text3D 网格生成失败：{e}"))?;
+                if section.vertices.len() > 300_000 || section.vertices.is_empty() {
+                    return Err("Text3D 单个网格最多 100000 个顶点".into());
+                }
+                let min = Vec3::from(section.bbox.min.to_array());
+                let max = Vec3::from(section.bbox.max.to_array());
+                let span = max - min;
+                if span.y <= 0. || span.z <= 0. {
+                    return Err("Text3D 字形无效".into());
+                }
+                let scale = Vec3::new(height / span.y, height / span.y, depth / span.z);
+                let points: Vec<[f32; 3]> = section
+                    .vertices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|p| ((Vec3::from_slice(p) - (min + max) * 0.5) * scale).to_array())
+                    .collect();
+                check_points(&points)?;
+                mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+                mesh.compute_flat_normals();
+                0
             }
             Self::Line {
                 points,
@@ -319,6 +372,28 @@ impl Draw {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn text_is_centered_extruded_and_rejects_missing_glyphs() {
+        let build = |text: &str| {
+            Input::Text {
+                text: text.into(),
+                height: 1.,
+                depth: 0.2,
+            }
+            .build()
+        };
+        let mesh = build("NSH").unwrap().mesh;
+        use bevy::camera::primitives::MeshAabb;
+        let bounds = mesh.get_aabb().unwrap();
+        assert!(bounds.center.length() < 0.0001);
+        assert!((bounds.half_extents.y - 0.5).abs() < 0.0001);
+        assert!((bounds.half_extents.z - 0.1).abs() < 0.0001);
+        assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
+        for text in ["  ", "标签", "a\nb", &"a".repeat(65)] {
+            assert!(build(text).is_err());
+        }
+    }
 
     #[test]
     fn builds_normals_and_tangents_and_rejects_malformed_triangles() {
