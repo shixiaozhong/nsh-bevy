@@ -1,3 +1,4 @@
+import { Detail } from "./Detail";
 import { Quality } from "./Quality";
 import { Inspect } from "./Inspect";
 import { Editor } from "./Editor";
@@ -12,13 +13,14 @@ export function Studio(props: { close: () => void }) {
       <View class="flex-row items-center p-3 gap-4 bg-card border-b border-border">
         <View class="w-24"><Action label="返回场景" onPress={props.close} /></View>
         <View class="flex-1">
-          <Choices title="应用实验室" options={["数字孪生","变换编辑","装配检查","画质"]} value={tab()} change={i => tab.set(i)} />
+          <Choices title="应用实验室" options={["数字孪生","变换编辑","装配检查","画质","场景调度"]} value={tab()} change={i => tab.set(i)} />
         </View>
       </View>
       <If when={tab() === 0}><Twin /></If>
       <If when={tab() === 1}><Editor /></If>
       <If when={tab() === 2}><Inspect /></If>
       <If when={tab() === 3}><Quality /></If>
+      <If when={tab() === 4}><Detail /></If>
     </View>
   );
 }

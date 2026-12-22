@@ -108,6 +108,9 @@ pub struct Solid {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Node {
+    Budget {
+        spec: Budget,
+    },
     Camera {
         #[serde(default)]
         effects: crate::effects::Effects,
@@ -152,8 +155,18 @@ struct ModelSpec {
     nodes: Vec<Override>,
     animation: Option<Playback>,
 }
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Budget {
+    instances: Option<usize>,
+    models: Option<usize>,
+    vertices: Option<usize>,
+    textures: Option<usize>,
+}
+
 #[derive(Debug)]
 pub struct SceneData {
+    textures: usize,
     eye: Vec3,
     pub(crate) effects: crate::effects::Effects,
     sun: Vec3,
@@ -276,6 +289,7 @@ impl Snapshot {
 impl SceneData {
     pub fn bind(&mut self, cache: &mut Cache, world: &mut World) -> Result<bool, String> {
         cache.begin();
+        cache.set_limit(self.textures);
         if let Some(map) = &mut self.panorama {
             map.bind(cache, world)?;
         }
@@ -320,6 +334,7 @@ impl SceneData {
     }
 
     fn validate(nodes: impl IntoIterator<Item = Node>) -> Result<Self, String> {
+        let mut budget = None;
         let mut effects = default();
         let mut eye = None;
         let mut light = None;
@@ -369,6 +384,11 @@ impl SceneData {
                 }
             }
             match node {
+                Node::Budget { spec } => {
+                    if budget.replace(spec).is_some() {
+                        return Err("只能指定一个 SceneBudget".into());
+                    }
+                }
                 Node::Camera {
                     position,
                     effects: spec,
@@ -457,11 +477,24 @@ impl SceneData {
         if ids.len() > 1024 {
             return Err("最多支持 1024 个空间节点".into());
         }
+        let budget = budget.unwrap_or_default();
+        if budget.models.is_some_and(|n| models.len() > n)
+            || budget.vertices.is_some_and(|n| vertices > n)
+            || budget.instances.is_some_and(|n| instance_count > n)
+        {
+            return Err(format!(
+                "超出场景预算：{} 模型、{} 顶点、{} 实例",
+                models.len(),
+                vertices,
+                instance_count
+            ));
+        }
         environment::validate(&decor)?;
         let (sun, illuminance, shadows, color) =
             light.unwrap_or((Vec3::new(1.8, 6., 4.), 3100., false, Color::WHITE));
         Ok(Self {
             effects,
+            textures: budget.textures.unwrap_or(32).min(32),
             eye: eye.unwrap_or(Vec3::new(4.7, 3.7, 7.)),
             sun,
             shadows,
@@ -935,6 +968,19 @@ mod tests {
             .unwrap();
         assert!(empty.scene.batches.is_empty());
         assert!(snapshot.update(&patch(0, 5, &batch)).is_err());
+    }
+
+    #[test]
+    fn enforces_budget_before_acknowledging_updates() {
+        let mut snap = Snapshot::default();
+        let mut patch = json!({"base":0,"revision":1,"removed":[],"changed":[
+            {"key":1,"node":{"type":"budget","spec":{"vertices":2}}},
+            {"key":2,"node":{"type":"geometry","id":1,"local":{},"material":solid(1)["material"],
+            "data":{"kind":"mesh","positions":[[0,0,0],[1,0,0],[0,1,0]]}}}]});
+        assert!(snap.update(&patch).is_err());
+        assert_eq!(snap.revision, 0);
+        patch["changed"][0]["node"]["spec"]["vertices"] = json!(3);
+        assert!(snap.update(&patch).is_ok());
     }
 
     #[test]

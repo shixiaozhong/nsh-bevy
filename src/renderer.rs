@@ -312,7 +312,9 @@ impl GpuRenderer for Scene {
                 self.anchor_error = false;
                 if let Some(v) = value.filter(|v| !v.is_null()) {
                     match Vec::<crate::projection::Anchor>::deserialize(v) {
-                        Ok(points) if points.len() <= 256 => self.anchors = Some(points),
+                        Ok(points) if points.len() <= 256 && points.iter().all(|a| a.valid()) => {
+                            self.anchors = Some(points)
+                        }
                         _ => {
                             self.anchor_error = true;
                         }
@@ -509,7 +511,7 @@ impl GpuRenderer for Scene {
         }
         if !self.loading && !self.view_dirty {
             if std::mem::take(&mut self.anchor_error) {
-                frame.emit("fault", "标注坐标无效或超过 256 个".into());
+                frame.emit("fault", "标注或 LOD 参数无效，合计最多 256 个".into());
             }
             if let Some(points) = &self.anchors
                 && let Some(view) = graph.project(apps.main.world_mut(), points, frame.scale())

@@ -128,9 +128,13 @@ pub struct Cache {
     entries: HashMap<Key, Entry>,
     used: HashSet<Key>,
     waiting: bool,
+    limit: Option<usize>,
 }
 
 impl Cache {
+    pub fn set_limit(&mut self, n: usize) {
+        self.limit = Some(n.min(32));
+    }
     pub fn begin(&mut self) {
         self.used.clear();
         self.waiting = false;
@@ -147,8 +151,11 @@ impl Cache {
     ) -> Result<Option<Handle<Image>>, String> {
         let key = (path.to_owned(), usage);
         self.used.insert(key.clone());
-        if self.used.len() > 32 {
-            return Err("每个画布最多加载 32 张独立纹理".into());
+        if self.used.len() > self.limit.unwrap_or(32) {
+            return Err(format!(
+                "超出纹理预算，最多 {} 张",
+                self.limit.unwrap_or(32)
+            ));
         }
         if !self.entries.contains_key(&key) {
             if self.worker.is_none() {

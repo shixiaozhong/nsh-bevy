@@ -47,6 +47,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Inspect tests failed." }
             nsh test Quality.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Quality tests failed." }
+            nsh test Detail.test.tsx --target windows --headless
+            if ($LASTEXITCODE -ne 0) { throw "Detail tests failed." }
             nsh test Render.test.tsx --target windows --headless
             if ($LASTEXITCODE -ne 0) { throw "Render tests failed." }
             & (Join-Path $PSScriptRoot "examples/playground/scripts/verify-frames.ps1")

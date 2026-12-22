@@ -37,6 +37,7 @@ function local(props: TransformProps, parent?: number): Local {
 }
 
 type Node =
+  | { type:"budget"; spec: SceneBudgetProps }
   | { type: "camera"; position: Vec3; effects?: CameraEffects }
   | { type: "light"; position: Vec3; illuminance: number; shadows: boolean; color?: string }
   | { type: "decor"; spec: Record<string, unknown> }
@@ -823,7 +824,7 @@ export function EnvironmentMap(props: EnvironmentMapProps) {
   return null;
 }
 
-interface Anchor { id: number; position: Vec3; parent?: number; occlude: boolean }
+interface Anchor { id: number; position: Vec3; parent?: number; occlude: boolean; lod?: Vec3 }
 interface Projection {
   size: Vec2;
   matrix: number[];
@@ -855,9 +856,9 @@ function createOverlay() {
   const view = signal<Projection | null>(null);
   const entries = signal<(() => Anchor)[]>([]);
   let next = 0;
-  function attach(props: Html3DProps) {
+  function attach(props: Html3DProps, lod?: () => Vec3) {
     const id = ++next, parent = Parent();
-    const entry = () => ({ id, parent, position: props.position, occlude: props.occlude ?? false });
+    const entry = () => ({ id, parent, position: props.position, occlude: props.occlude ?? false, lod:lod?.() });
     entries.update(list => [...list, entry]);
     cleanup(() => entries.update(list => list.filter(e => e !== entry)));
     return () => view()?.labels[String(id)];
@@ -1019,4 +1020,31 @@ function AxisHandle(props: { controls: TransformControlsProps; axis: 0|1|2 }) {
       </View>
     </Html3D>
   </>;
+}
+
+export interface SceneBudgetProps { instances?: number; models?: number; vertices?: number; textures?: number }
+export function SceneBudget(props: SceneBudgetProps) {
+  registerNode(() => ({ type:"budget", spec:{ instances:props.instances, models:props.models,
+    vertices:props.vertices, textures:props.textures } }));
+  return null;
+}
+
+export interface LODProps {
+  position: Vec3;
+  radius: number;
+  distance: number;
+  maxDistance?: number;
+  near: () => JSX.Element;
+  far?: () => JSX.Element;
+}
+/** Only instantiate the active subtree. Model loading and disposal use the existing asset lifecycle. */
+export function LOD(props: LODProps) {
+  const overlay = Overlay();
+  if (!overlay) throw new Error("LOD 必须位于 Canvas3D 内");
+  const state = overlay.attach(props, () => [props.radius,props.distance,props.maxDistance ?? 100000]);
+  const level = computed(() => state()?.[0] ?? 0);
+  return <Group position={props.position}>
+    <If when={level() === 1}>{props.near()}</If>
+    <If when={level() === 2}>{props.far?.()}</If>
+  </Group>;
 }

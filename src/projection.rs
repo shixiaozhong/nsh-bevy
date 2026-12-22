@@ -1,6 +1,12 @@
 //! Project labels after Bevy propagates the camera and all parent transforms.
 use crate::{graph::Graph, picking::Request};
-use bevy::prelude::*;
+use bevy::{
+    camera::{
+        primitives::{Frustum, Sphere as Bounds},
+        visibility::VisibilityRange,
+    },
+    prelude::*,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -10,6 +16,16 @@ pub struct Anchor {
     parent: Option<u32>,
     position: [f32; 3],
     occlude: bool,
+    lod: Option<[f32; 3]>,
+}
+
+impl Anchor {
+    pub fn valid(&self) -> bool {
+        Vec3::from(self.position).is_finite()
+            && self.lod.is_none_or(|[r, d, m]| {
+                r.is_finite() && r > 0. && d > 0. && d <= m && m.is_finite()
+            })
+    }
 }
 
 impl Graph {
@@ -35,6 +51,31 @@ impl Graph {
                 continue;
             };
             let position = parent.transform_point(point.position.into());
+            if let Some([radius, near, far]) = point.lod {
+                // A conservative upper bound for non-uniformly scaled or sheared ancestors.
+                let m = parent.affine().matrix3;
+                let a = m.transpose() * m;
+                let scale = (a.x_axis.abs() + a.y_axis.abs() + a.z_axis.abs())
+                    .max_element()
+                    .sqrt();
+                let sphere = Bounds {
+                    center: position.into(),
+                    radius: radius * scale,
+                };
+                let distance = pose.translation().distance(position);
+                if world
+                    .get::<Frustum>(self.camera)?
+                    .intersects_sphere(&sphere, true)
+                    && VisibilityRange::abrupt(0., far).is_visible_at_all(distance)
+                {
+                    let detail = VisibilityRange::abrupt(0., near).is_visible_at_all(distance);
+                    labels.insert(
+                        point.id.to_string(),
+                        json!([if detail { 1 } else { 2 }, 0, 0]),
+                    );
+                }
+                continue;
+            }
             let Ok(view) = world
                 .get::<Camera>(self.camera)?
                 .world_to_viewport(&pose, position)

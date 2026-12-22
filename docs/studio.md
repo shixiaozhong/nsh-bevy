@@ -23,3 +23,9 @@
 ## 画质
 
 Camera3D.effects 使用 Bevy 的 HDR、Bloom、SSAO 和 FXAA。antiAlias 可选 msaa4（默认）、fxaa 或 off。toneMapping 为 none（默认）、reinhard 或 aces。bloom 为 0 到 1 的泛光强度，默认 0。ssao 默认关闭，启用时需要 fxaa 或 off 和至少 5 个着色阶段存储纹理槽位。视野外的物体不参与屏幕空间遮蔽。画质设置会增加中间纹理与 GPU 开销。未声明时维持原有默认输出。见[画质示例](../examples/playground/src/Quality.tsx)。
+
+## 场景调度
+
+[场景调度](../examples/playground/src/Detail.tsx) 中的 LOD 接收局部 position、包围球 radius、切换距离 distance、最远距离 maxDistance 和 near、far 两个子树工厂。Bevy 的 Frustum 和 VisibilityRange 在相机更新后决定下一轮挂载。远近阈值按世界单位计算，区间左闭右开。视锥外卸载整个分支，返回后 AssetServer 异步重载，切换时可能短暂留空。半径需覆盖整个分支。LOD 与空间标注共享 256 个锚点名额。普通网格继续使用引擎的视锥剔除。
+
+每个 Canvas3D 可声明一个 SceneBudget。instances 限制批量成员，vertices 限制自定义网格顶点，models 限制 glTF 实例数，textures 限制独立贴图用途组合，不统计 glTF 内嵌图像。超限通过 onFault 拒绝新场景，修正后重试。仅收紧现有上限，不代表显存字节配额。
