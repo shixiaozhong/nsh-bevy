@@ -138,6 +138,21 @@ impl Cache {
         path: &str,
         usage: Usage,
     ) -> Result<Option<Handle<Image>>, String> {
+        let handle = self.reserve(world, path, usage)?;
+        if ready(world, &handle, path)? {
+            Ok(Some(handle))
+        } else {
+            self.waiting = true;
+            Ok(None)
+        }
+    }
+
+    pub fn reserve(
+        &mut self,
+        world: &World,
+        path: &str,
+        usage: Usage,
+    ) -> Result<Handle<Image>, String> {
         let key = (path.to_owned(), usage);
         self.used.insert(key.clone());
         if self.used.len() > self.limit.unwrap_or(32) {
@@ -157,18 +172,18 @@ impl Cache {
                     .map_err(std::io::Error::other)
             })
         });
-        match server.load_state(handle.id()) {
-            LoadState::Loaded => Ok(Some(handle.clone())),
-            LoadState::Loading => {
-                self.waiting = true;
-                Ok(None)
-            }
-            LoadState::Failed(error) => Err(format!("纹理加载失败 {path}：{error}")),
-            LoadState::NotLoaded => Err(format!("纹理加载失败 {path}：资源未注册")),
-        }
+        Ok(handle.clone())
     }
 }
 
+pub(crate) fn ready(world: &World, handle: &Handle<Image>, path: &str) -> Result<bool, String> {
+    match world.resource::<AssetServer>().load_state(handle.id()) {
+        LoadState::Loaded => Ok(true),
+        LoadState::Loading => Ok(false),
+        LoadState::Failed(error) => Err(format!("纹理加载失败 {path}：{error}")),
+        LoadState::NotLoaded => Err(format!("纹理加载失败 {path}：资源未注册")),
+    }
+}
 fn decode(path: &str, usage: Usage) -> Result<Image, String> {
     let root = Path::new("assets")
         .canonicalize()
@@ -330,6 +345,15 @@ mod tests {
             .init_asset::<Image>();
         let mut cache = Cache::default();
         let path = "missing/nsh-bevy-test.png";
+        let mut preload: crate::preload::Preload =
+            serde_json::from_value(serde_json::json!({"id":1, "src":path, "kind":"color"}))
+                .unwrap();
+        cache.begin();
+        preload.bind(&mut cache, app.world()).unwrap();
+        assert!(
+            cache.finish(),
+            "preloading must not delay the current scene"
+        );
         let start = std::time::Instant::now();
         loop {
             cache.begin();
@@ -345,6 +369,12 @@ mod tests {
             app.update();
             std::thread::yield_now();
         }
+        let mut events = Vec::new();
+        assert!(!preload.poll(app.world(), &mut events));
+        assert!(!preload.poll(app.world(), &mut events));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["state"], "error");
+        assert!(events[0]["error"].as_str().unwrap().contains(path));
         cache.begin();
         assert!(cache.finish());
         assert!(cache.entries.is_empty());

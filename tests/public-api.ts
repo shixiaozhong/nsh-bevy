@@ -1,5 +1,6 @@
 // Compiled with the root tsconfig after nsh check has generated the host types.
 import {
+  type AssetResource, type InstanceUpdate, type MeshData, useTexture, useGLTF,
   type ClippingPlane, type CameraEffects, type SceneBudgetProps, type SceneDocument,
   type Html3DProps, type TransformControlsProps, type AngleMeasureProps, type DistanceMeasureProps,
   adjustTransform, createSceneHistory, importScene, exportScene,
@@ -13,6 +14,18 @@ import {
 } from "../src/index";
 
 const eye = [4, 5, 6] as const satisfies Vec3;
+const shared: MeshData = { positions: [[0,0,0], [1,0,0], [0,1,0]] };
+const updates: InstanceUpdate[] = [{ index: 0, rotation: eye, scale: 0.7, color: "#ffeebb" }];
+const batch: InstancesProps = { positions: [eye], geometry: shared, updates, scales: [eye], rotations: [eye], colors: ["#2288ff"] };
+// @ts-expect-error An override must identify a member.
+const noIndex: InstanceUpdate = { position: eye };
+function resources() {
+  const model: AssetResource = useGLTF("pump.glb");
+  const normal = useTexture("weave-normal.png", "data");
+  // @ts-expect-error A glTF path is not a texture usage.
+  useTexture("pump.glb", "gltf");
+  return [model.src, normal.state(), model.error(), batch];
+}
 const rotor = createObjectRef();
 const mounted = { objectRef: rotor, position: eye } satisfies GroupProps;
 function drive() {

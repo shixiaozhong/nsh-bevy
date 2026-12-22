@@ -15,6 +15,7 @@ mod material;
 mod model;
 mod nodes;
 mod picking;
+mod preload;
 mod projection;
 mod renderer;
 mod section;

@@ -7,7 +7,8 @@ Windows 桌面应用从 `nsh-bevy` 导入 TSX 组件，场景组件放在各自�
 | 画布与取景 | Canvas3D、Camera3D、OrbitControls | FrameInfo、CameraController、Vec3、RendererState、Benchmark、PerformanceStats、Raycaster、RayInput、RayHit |
 | 层级、交互 | Group | ObjectProps、TransformProps、PointerEvent3D |
 | 场景运行时 | createObjectRef、useScene、useFrame | ObjectRef、ObjectHandle、SceneRuntime、FrameState、Transition |
-| 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、LineProps、Vec2、InstancesProps、StandardMaterialProps |
+| 几何体与材质 | Box、Sphere、Mesh、Line、StandardMaterial、Instances | SolidProps、MeshProps、MeshData、LineProps、Vec2、InstancesProps、InstanceUpdate、StandardMaterialProps |
+| 资源预加载 | useGLTF、useTexture | AssetResource |
 | glTF | GLTFModel、ModelNode | ModelInfo、ModelNodeInfo、AnimationProps |
 | 灯光与阴影 | AmbientLight、DirectionalLight、PointLight、SpotLight、EnvironmentMap | 位置用 Vec3，颜色用 #RRGGBB |
 | 场景参考 | Ground、Grid、Axes | 世界坐标，Y 向上 |
@@ -106,6 +107,37 @@ const hits = await camera.raycastAll({ origin: [0, 0, 8], direction: [0, 0, -1] 
 - `onPointerDown`、`onPointerUp` 对应桌面主键，`onDoubleClick` 依据 NSH 的连续点击次数，第二次点击仍触发 `onClick`。右键用 `onContextMenu`。滚轮用 `onWheel`，事件含 `wheelDelta` 和 `wheelMode`，在处理函数中调用 `stopPropagation()` 可阻止当前滚轮操作继续控制轨道相机。
 - 在 `onPointerDown` 中调用 `e.setPointerCapture()` 使后续移动和释放交给当前节点。调用 `e.releasePointerCapture()` 可提前解除，主键释放和对象卸载也会结束捕获。捕获范围是画布接收到的单鼠标事件。
 - 注册 `onDragStart`、`onDrag` 或 `onDragEnd` 可自动捕获。移动超过 4 个逻辑点开始拖拽，抑制点击和相机旋转。捕获期间 `position` 是按下时的命中点，`screen` 是当前逻辑坐标，`dragDelta` 为从起点累计的世界位移，平面平行于按下时的视口。用初始位置加累计位移，存在父级变换时先换算到父坐标系。
+
+## 资源预加载和实例更新
+
+在 `Canvas3D` 子组件初始化时调用 `useGLTF("pump.glb")` 或 `useTexture("weave.png")`。返回的 `AssetResource` 提供相对路径 `src`、响应式 `state()` 和 `error()`。状态从 `loading` 变为 `ready` 或 `error`，异步失败时可读取错误文字。路径和预算在场景提交时校验，无效声明走 `Canvas3D.onFault`。路径在挂载时确定，切换文件需重新挂载调用组件。
+
+预加载不会显示模型，也不会阻塞其他对象的交互。glTF 就绪表示文件及依赖已加载，具体场景和节点仍由 `GLTFModel` 挂载后通过 `onLoad` 报告。将 `model.src` 传给 `GLTFModel`，将 `texture.src` 传给材质。纹理第二参数默认 `"color"`，法线及金属粗糙度图用 `"data"`，环境图用 `"panorama"`。同画布、同路径、同用途共享资源。卸载组件会释放它持有的引用。
+
+每个画布最多挂载 64 个预加载声明。预加载纹理和正在使用的材质共用 `SceneBudget.textures`，最多 32 个路径与用途组合。预加载 glTF 计入 `PerformanceStats.models` 资产数，挂载模型才计入 `SceneBudget.models` 与 `FrameInfo.count`。
+
+```tsx
+import { Instances, type InstanceUpdate, type MeshData, type Vec3 } from "nsh-bevy";
+
+const triangle: MeshData = { positions: [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0, 0.5, 0]] };
+const centers: Vec3[] = [[-1, 0, 0], [1, 0, 0]];
+const colors = ["#36CDBE", "#5DA9FF"];
+const raised: InstanceUpdate[] = [{ index: 1, position: [1, 1, 0], scale: 1.2, color: "#FF853E" }];
+
+function Pair(props: { selected: boolean }) {
+  return <Instances geometry={triangle} positions={centers} colors={colors}
+    updates={props.selected ? raised : undefined} />;
+}
+```
+
+| Instances 参数 | 约定 |
+| --- | --- |
+| positions、shape、size | 每项为局部坐标。默认单位方块，可选球体。size 为基础三轴尺寸，默认 [1,1,1]。单画布合计最多 50000 个成员。 |
+| geometry | 共享一份 MeshData，优先于 shape。格式和校验同 Mesh，贴图需要 UV。每批只计一次自定义顶点预算，size 逐轴缩放原始网格。 |
+| rotations、scales、colors | 可分别省略。传入的数组与 positions 等长。每项依次使用 XYZ 欧拉弧度、标量或三轴缩放、#RRGGBB 基色。每轴缩放绝对值在 0.001 到 1000 之间。 |
+| updates | 当前覆盖列表。index 从 0 开始、不可重复或越界。可独立指定 position、rotation、scale、color。省略的字段使用基础值，移除一项即还原该成员。 |
+
+组件自身的变换作用于整批。点击和射线仍返回成员的 `instanceIndex`。用新数组表示变化，保留其余数组引用。原生端确认前一版后，单项移动只需发送覆盖项，纯改色不传坐标。每次传输当前整份覆盖列表，适合少量变化。大范围重排请替换基础数组。连续修改若合并到尚未确认的版本，桥接层会自动重发完整快照。不同颜色可能拆分绘制，颜色种类多时应结合实际场景测量。
 
 ## 自定义几何体与贴图
 
@@ -226,6 +258,8 @@ export function Probe() {
 
 运行 `.\dev.ps1 bench` 时，Rust 在同一场景上对照线性扫描和 BVH。每档先单独记录一次包含建树的 cold_us，再用 40 条固定射线核对命中成员并报告中位数和 P95。实验室测试会另行输出当前设备和画布采样，截图在 `examples/playground/.nsh/lab-*.png`。
 
+实例更新基准在 10000 个成员中反复移动最后一个，分别用整组坐标和单项覆盖提交。每种方式预热 5 次，取 31 次的中位数和 P95。计时从 Rust 读取已构造的场景补丁到 ECS 更新完成，排除 JS 构造、跨桥传输、建树和 GPU 绘制。
+
 ## 本地验证
 
 Windows 上可直接运行 `.\dev.ps1 verify` 完成下列检查。该命令还覆盖应用实验室的六个场景和画布采样比对。独立源码包的验证另见[本地分发](distribution.md)。
@@ -248,6 +282,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - Performance.test 验证增量改色、按需与持续切换、固定帧数采样、释放与恢复实例。
 - Runtime.test 验证帧订阅、按 ID 查询、原生补间、批量写入、恢复最新声明和旧句柄失效。verify-frames.ps1 对比暂停后护罩升降的画布采样。
 - Navigation.test 验证两种投影、画布和世界射线、多个并发请求、事件冒泡、右键、越过零件边缘的拖拽和相机聚焦。截图脚本检查捕获时相机保持不动。
+- Resources.test 验证预加载、挂载和卸载模型、共享纹理预算、单项更新的坐标数及射线命中。截图脚本检查移动、还原和应用资源前后的画布。
 - Workshop.test 验证索引网格、贴图、环境光照、发光、轨迹和深浅主题。verify-workshop.ps1 只比较三维区域。
 - Compare.test 验证相机隔离、重建、尺寸变化、右侧重新挂载和明暗主题。verify-compare.ps1 分开比较左右画布。
 - dx12_recovery 在测试私有的 DX12 设备上验证单画布错误、共享设备失效和切换设备后的逐像素一致性。

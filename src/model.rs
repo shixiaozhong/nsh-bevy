@@ -44,16 +44,33 @@ pub struct Model {
     pub player: Player,
 }
 
+pub(crate) fn request(world: &World, path: &str) -> Handle<Gltf> {
+    world
+        .resource::<AssetServer>()
+        .load_builder()
+        .with_settings(|settings: &mut GltfLoaderSettings| {
+            settings.load_cameras = false;
+            settings.load_lights = false;
+        })
+        .load(path.to_owned())
+}
+
+pub(crate) fn ready(world: &World, asset: &Handle<Gltf>, path: &str) -> Result<bool, String> {
+    let server = world.resource::<AssetServer>();
+    match server.get_load_states(asset.id()) {
+        Some((LoadState::Failed(error), _, _))
+        | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
+            log::error!("GLTFModel {path}: {error}");
+            Err(format!("加载失败：{path}，请检查模型及依赖文件"))
+        }
+        _ if !server.is_loaded_with_dependencies(asset.id()) => Ok(false),
+        _ => Ok(true),
+    }
+}
+
 impl Model {
     pub fn spawn(world: &mut World, source: Source, parent: Entity, transform: Transform) -> Self {
-        let asset = world
-            .resource::<AssetServer>()
-            .load_builder()
-            .with_settings(|settings: &mut GltfLoaderSettings| {
-                settings.load_cameras = false;
-                settings.load_lights = false;
-            })
-            .load(source.src.clone());
+        let asset = request(world, &source.src);
         let entity = world
             .spawn((transform, Visibility::default(), ChildOf(parent)))
             .id();
@@ -118,16 +135,9 @@ impl Model {
     }
 
     fn load(&self, world: &mut World) -> Result<bool, String> {
-        let server = world.resource::<AssetServer>();
         let path = &self.source.src;
-        match server.get_load_states(self.asset.id()) {
-            Some((LoadState::Failed(error), _, _))
-            | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
-                log::error!("GLTFModel {path}: {error}");
-                return Err(format!("加载失败：{path}，请检查模型及依赖文件"));
-            }
-            _ if !server.is_loaded_with_dependencies(self.asset.id()) => return Ok(false),
-            _ => {}
+        if !ready(world, &self.asset, path)? {
+            return Ok(false);
         }
         if world.get::<WorldAssetRoot>(self.entity).is_none() {
             let gltf = world

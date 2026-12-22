@@ -41,3 +41,6 @@ Assert-CanvasChange view-perspective view-ortho -Height 0.8
 Assert-CanvasChange view-ortho view-drag -Height 0.8 -Stable
 Assert-CanvasChange view-drag view-side -Height 0.8
 Assert-CanvasChange view-side view-focus -Height 0.8
+Assert-CanvasChange resources-base resources-moved -Height 0.7
+Assert-CanvasChange resources-base resources-restored -Height 0.7 -Stable
+Assert-CanvasChange resources-restored resources-applied -Height 0.7

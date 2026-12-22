@@ -45,7 +45,8 @@ type Node =
   | { type: "model"; id: number; local: Local; source: { src: string; scene?: number }; nodes: NodeOverride[]; animation?: AnimationProps }
   | { type: "geometry"; id: number; local: Local; data: GeometryData; material: StandardMaterialProps }
   | { type: "panorama"; spec: EnvironmentMapProps }
-  | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; size: Vec3; material: StandardMaterialProps }
+  | { type: "preload"; id: number; src: string; kind: AssetKind }
+  | { type: "batch"; id: number; local: Local; shape: "box" | "sphere"; positions: readonly Vec3[]; attributes: InstanceAttributes; updates?: readonly InstanceUpdate[]; custom: boolean; data?: GeometryData; size: Vec3; material: StandardMaterialProps }
   | { type: "solid"; id: number; local: Local; shape: "box" | "sphere"; size: Vec3; material: StandardMaterialProps };
 
 type Reader = { key: number; read: () => Node };
@@ -88,7 +89,10 @@ export interface PerformanceStats {
   models: number;
   clips: number;
 }
-type Register = (read: (id: number, parent?: number) => Node, props?: ObjectProps) => number;
+type AssetKind = "gltf" | "color" | "data" | "panorama";
+type AssetEvent = { id: number; state: "ready" | "error"; error?: string };
+type AssetListener = (event: AssetEvent) => void;
+type Register = (read: (id: number, parent?: number) => Node, props?: ObjectProps, listener?: AssetListener) => number;
 const Scene = context<Register | undefined>(undefined);
 const Parent = context<number | undefined>(undefined);
 
@@ -467,10 +471,10 @@ export interface RendererState {
 
 const Surface = gpuView<
   { anchors: Anchor[] | null; recover: number; scene: Patch; profile: Profile; orbit: ViewState | null; speed: number; reset: number; hover: Request | null; click: Request | null; focus: Focus | null; rays: RayRequest[] },
-  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[]; rays: RayResult[] }
+  { projected: Projection; lifecycle: RendererState; synced: number; stats: PerformanceStats; rendered: FrameInfo; fault: string; picked: Pick; models: ModelEvent[]; assets: AssetEvent[]; rays: RayResult[] }
 >("bevy.scene", {
   props: ["anchors", "recover", "scene", "profile", "orbit", "speed", "reset", "hover", "click", "focus", "rays"],
-  events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models", "rays"],
+  events: ["projected", "lifecycle", "synced", "stats", "rendered", "fault", "picked", "models", "assets", "rays"],
 });
 
 export interface Canvas3DProps {
@@ -497,6 +501,7 @@ export interface Canvas3DProps {
 export function Canvas3D(props: Canvas3DProps) {
   const overlay = createOverlay();
   const readers = signal<Reader[]>([]);
+  const assets = new Map<number, AssetListener>();
   const orbit = createOrbit(() => props.reset ?? 0);
   const pointer = createPointer(props, overlay.view, orbit);
   const runtime = createRuntime(pointer.find, pointer.rays.api);
@@ -516,9 +521,16 @@ export function Canvas3D(props: Canvas3DProps) {
       if (node.type === "geometry" && old?.type === "geometry" && sameGeometry(node.data, old.data)) {
         const { data, ...rest } = node;
         changed.push({ key, node: rest });
-      } else if (node.type === "batch" && old?.type === "batch" && node.positions === old.positions) {
-        const { positions, ...rest } = node;
-        changed.push({ key, node: rest });
+      } else if (node.type === "batch" && old?.type === "batch") {
+        const { positions, attributes, data, ...rest } = node;
+        const sameAttributes = attributes.rotations === old.attributes.rotations
+          && attributes.scales === old.attributes.scales && attributes.colors === old.attributes.colors;
+        changed.push({ key, node: {
+          ...rest,
+          ...(positions === old.positions ? {} : { positions }),
+          ...(sameAttributes ? {} : { attributes }),
+          ...(data && (!old.data || !sameGeometry(data, old.data)) ? { data } : {}),
+        } });
       } else {
         changed.push({ key, node });
       }
@@ -545,8 +557,12 @@ export function Canvas3D(props: Canvas3DProps) {
     return f && f.reset === (props.reset ?? 0) ? f.request : null;
   }
   let nextId = 0;
-  const register: Register = (read, object) => {
+  const register: Register = (read, object, listener) => {
     const id = ++nextId;
+    if (listener) {
+      assets.set(id, listener);
+      cleanup(() => assets.delete(id));
+    }
     const parent = Parent();
     if (object) pointer.attach(id, object, parent);
     const override = object && runtime.bind(id, object);
@@ -582,6 +598,7 @@ export function Canvas3D(props: Canvas3DProps) {
         click={pointer.click()}
         focus={focus()}
         onModels={pointer.models}
+        onAssets={events => { for (const event of events) assets.get(event.id)?.(event); }}
         onPicked={pointer.picked}
         onPressDown={pointer.down}
         onPress={pointer.press}
@@ -603,6 +620,30 @@ export function Canvas3D(props: Canvas3DProps) {
       </View>
     </Scene.Provider>
   );
+}
+
+export interface AssetResource {
+  readonly src: string;
+  state(): "loading" | "ready" | "error";
+  error(): string | undefined;
+}
+
+function preload(src: string, kind: AssetKind): AssetResource {
+  const register = Scene();
+  if (!register) throw new Error("资源预加载必须位于 Canvas3D 内");
+  const result = signal<AssetEvent | undefined>(undefined);
+  register(id => ({ type: "preload", id, src, kind }), undefined, event => result.set(event));
+  return { src, state: () => result()?.state ?? "loading", error: () => result()?.error };
+}
+
+/** Keep a glTF file and its dependencies loaded for the lifetime of this component. */
+export function useGLTF(src: string): AssetResource {
+  return preload(src, "gltf");
+}
+
+/** Use the same usage as the consuming material or environment map. */
+export function useTexture(src: string, usage: Exclude<AssetKind, "gltf"> = "color"): AssetResource {
+  return preload(src, usage);
 }
 
 function registerNode(read: Parameters<Register>[0], props?: ObjectProps) {
@@ -879,7 +920,22 @@ function solid(props: SolidProps, shape: "box" | "sphere", size: () => Vec3) {
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
 }
 
-export interface InstancesProps extends SolidProps {
+interface InstanceAttributes {
+  rotations?: readonly Vec3[];
+  scales?: readonly (number | Vec3)[];
+  colors?: readonly string[];
+}
+
+export interface InstanceUpdate extends TransformProps {
+  index: number;
+  color?: string;
+}
+
+export interface InstancesProps extends SolidProps, InstanceAttributes {
+  /** Shared triangle mesh, taking precedence over shape. */
+  geometry?: MeshData;
+  /** Current sparse overrides. Removing an entry restores the base values. */
+  updates?: readonly InstanceUpdate[];
   /** Local coordinates. Replace the array to update positions. */
   positions: readonly Vec3[];
   shape?: "box" | "sphere";
@@ -891,6 +947,9 @@ export function Instances(props: InstancesProps) {
   const material = useMaterial(props);
   registerNode((id, parent) => ({
     type: "batch", id, local: local(props, parent), shape: props.shape ?? "box",
+    custom: !!props.geometry, data: props.geometry && meshData(props.geometry),
+    attributes: { rotations: props.rotations, scales: props.scales, colors: props.colors },
+    updates: props.updates,
     positions: props.positions, size: props.size ?? [1, 1, 1], material: paint(material(), props.color),
   }), props);
   return <Material.Provider value={material.attach}>{props.children}</Material.Provider>;
@@ -911,7 +970,7 @@ export function Sphere(props: SphereProps) {
   });
 }
 
-interface MeshData {
+export interface MeshData {
   /** Without indices each group of three vertices forms one triangle. */
   positions: readonly Vec3[];
   indices?: readonly number[];
@@ -942,11 +1001,13 @@ function sameGeometry(a: GeometryData, b: GeometryData) {
   return a.kind === "line" && b.kind === "line" && a.points === b.points && a.width === b.width && a.closed === b.closed;
 }
 
+function meshData(props: MeshData): GeometryData {
+  return { kind: "mesh", positions: props.positions, indices: props.indices, normals: props.normals, uvs: props.uvs };
+}
+
 export function Mesh(props: MeshProps) {
   const material = useMaterial(props);
-  const data = computed((): GeometryData => ({
-    kind: "mesh", positions: props.positions, indices: props.indices, normals: props.normals, uvs: props.uvs,
-  }));
+  const data = computed(() => meshData(props));
   registerNode((id, parent) => ({
     type: "geometry", id, local: local(props, parent), data: data(),
     material: paint(material(), props.color),

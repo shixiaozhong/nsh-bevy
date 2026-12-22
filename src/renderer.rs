@@ -53,6 +53,7 @@ pub struct Scene {
     gesture: bool,
     view_error: Option<String>,
     loading: bool,
+    preloading: bool,
     report: bool,
     settle_frames: u8,
     speed: f32,
@@ -129,6 +130,7 @@ impl Scene {
         self.size = UVec2::ZERO;
         self.playing = false;
         self.loading = false;
+        self.preloading = false;
         if self.asset_failed {
             self.invalid = None;
             self.asset_failed = false;
@@ -366,6 +368,7 @@ impl GpuRenderer for Scene {
             && self.invalid.is_none()
             && ((self.view_error.is_none() && self.monitor.active())
                 || self.loading
+                || self.preloading
                 || self.playing
                 || self.speed != 0.
                 || self.settle_frames > 0)
@@ -449,6 +452,7 @@ impl GpuRenderer for Scene {
             let start = Instant::now();
             let previous = graph.count();
             graph.apply(world, update.scene);
+            self.preloading = !graph.preloads.is_empty();
             if update.interactive {
                 for batch in graph.batches.values_mut() {
                     batch.prewarm();
@@ -517,6 +521,16 @@ impl GpuRenderer for Scene {
         self.monitor.begin_gpu(frame);
         apps.update();
         self.monitor.end_gpu(frame);
+        if self.preloading {
+            let mut events = Vec::new();
+            self.preloading = false;
+            for preload in &mut graph.preloads {
+                self.preloading |= preload.poll(apps.main.world(), &mut events);
+            }
+            if !events.is_empty() {
+                frame.emit("assets", events.into());
+            }
+        }
         if let Some(error) = apps.main.world().get_resource::<Failure>() {
             self.failure = Some(error.0.clone());
         }
@@ -577,7 +591,7 @@ impl GpuRenderer for Scene {
             }
         }
         if self.invalid.is_none() && self.view_error.is_none() {
-            let busy = self.loading || self.view_dirty || self.settle_frames > 0;
+            let busy = self.loading || self.preloading || self.view_dirty || self.settle_frames > 0;
             let idle = !busy && !self.playing && self.speed == 0.;
             self.monitor
                 .finish(frame, apps.main.world(), graph, started, busy, idle);

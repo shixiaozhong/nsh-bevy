@@ -36,13 +36,15 @@ pub struct Geometry {
 }
 
 #[derive(Debug)]
-struct Buffer {
-    mesh: Mesh,
-    positions: usize,
-    vertices: usize,
+pub(crate) struct Buffer {
+    pub mesh: Mesh,
+    pub positions: usize,
+    pub vertices: usize,
 }
 
-fn decode<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Arc<Buffer>>, D::Error> {
+pub(crate) fn decode<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<Arc<Buffer>>, D::Error> {
     Input::deserialize(de)?
         .build()
         .map(|data| Some(Arc::new(data)))

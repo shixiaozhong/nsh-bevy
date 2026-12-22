@@ -152,6 +152,7 @@ enum Node {
     },
     Solid(Solid),
     Batch(Batch),
+    Preload(crate::preload::Preload),
 }
 
 #[derive(Debug)]
@@ -181,6 +182,7 @@ pub struct SceneData {
     illuminance: f32,
     groups: Vec<(u32, Local)>,
     models: Vec<ModelSpec>,
+    preloads: Vec<crate::preload::Preload>,
     shadows: bool,
     color: Color,
     decor: Vec<Decoration>,
@@ -254,15 +256,15 @@ impl Snapshot {
             let raw = &entry["node"];
             let mut node = Node::deserialize(raw).map_err(|e| format!("场景格式错误：{e}"))?;
             if let Node::Batch(b) = &mut node {
-                if raw.get("positions").is_none() {
-                    let Some(Node::Batch(old)) = next.get(&key) else {
-                        return Err("缺少实例坐标".into());
-                    };
-                    b.positions = old.positions.clone();
-                } else {
-                    positions += b.positions.len();
+                if let Some(Node::Batch(old)) = next.get(&key) {
+                    b.inherit(old, raw);
+                } else if raw.get("positions").is_none() {
+                    return Err("缺少实例坐标".into());
+                }
+                if raw.get("positions").is_some() {
                     b.validate_positions()?;
                 }
+                positions += b.transferred(raw);
             }
             if let Node::Geometry(g) = &mut node {
                 if raw.get("data").is_none() {
@@ -317,6 +319,9 @@ impl SceneData {
                 }
             }
         }
+        for preload in &mut self.preloads {
+            preload.bind(cache, world)?;
+        }
         Ok(cache.finish())
     }
     pub fn environment_changed(&self, graph: &Graph) -> bool {
@@ -358,6 +363,7 @@ impl SceneData {
         let mut groups = Vec::new();
         let mut depths = BTreeMap::new();
         let mut models = Vec::new();
+        let mut preloads = Vec::new();
         for node in nodes {
             // The TSX registry inserts parents first. A single pass rejects missing
             // parents, cycles, non-group parents and excessive nesting.
@@ -462,8 +468,19 @@ impl SceneData {
                         animation,
                     });
                 }
+                Node::Preload(p) => {
+                    if !ids.insert(p.id) {
+                        return Err("节点 ID 重复".into());
+                    }
+                    p.validate()?;
+                    if preloads.len() >= 64 {
+                        return Err("每个画布最多预加载 64 个资源".into());
+                    }
+                    preloads.push(p);
+                }
                 Node::Batch(batch) => {
                     batch.validate()?;
+                    vertices += batch.vertices();
                     instance_count += batch.positions.len();
                     if instance_count > 50000 {
                         return Err("每个画布最多 50000 个批量实例".into());
@@ -478,9 +495,6 @@ impl SceneData {
                 }
                 Node::Geometry(g) => {
                     vertices += g.validate()?;
-                    if vertices > 300_000 {
-                        return Err("每个画布最多 300000 个自定义顶点".into());
-                    }
                     geometry.push(g);
                 }
                 Node::Solid(solid) => {
@@ -491,6 +505,9 @@ impl SceneData {
                     solids.push(solid);
                 }
             }
+        }
+        if vertices > 300_000 {
+            return Err("每个画布最多 300000 个自定义顶点".into());
         }
         if ids.len() > 1024 {
             return Err("最多支持 1024 个空间节点".into());
@@ -526,6 +543,7 @@ impl SceneData {
             batches,
             groups,
             models,
+            preloads,
         })
     }
 }
@@ -553,6 +571,7 @@ pub struct Graph {
     pub(crate) effects: crate::effects::Effects,
     pub(crate) groups: BTreeMap<u32, Entity>,
     models: BTreeMap<u32, Model>,
+    pub preloads: Vec<crate::preload::Preload>,
     light: Entity,
     environment: Environment,
     pub(crate) root: Entity,
@@ -613,6 +632,7 @@ impl Graph {
             eye: Vec3::new(4.7, 3.7, 7.),
             groups: BTreeMap::new(),
             models: BTreeMap::new(),
+            preloads: Vec::new(),
             light,
             root,
             cube,
@@ -706,6 +726,13 @@ impl Graph {
     }
 
     pub fn apply(&mut self, world: &mut World, scene: SceneData) {
+        let mut preloads = scene.preloads;
+        for p in &mut preloads {
+            if let Some(old) = self.preloads.iter().find(|old| old.id == p.id) {
+                p.inherit(old);
+            }
+        }
+        self.preloads = preloads;
         self.eye = scene.eye;
         self.lens = scene.lens;
         if self.effects != scene.effects {
@@ -981,6 +1008,44 @@ mod tests {
     }
 
     #[test]
+    fn custom_instances_share_buffers_and_reject_invalid_deltas() {
+        let mut snapshot = Snapshot::default();
+        let mut b = solid(1);
+        b["type"] = json!("batch");
+        b["positions"] = json!([[0, 0, 0], [1, 0, 0]]);
+        b["attributes"] = json!({"colors":["#0099FF","#FFFFFF"]});
+        b["custom"] = json!(true);
+        b["data"] = json!({"kind":"mesh","positions":[[0,0,0],[1,0,0],[0,1,0]]});
+        let patch = |base, node: &serde_json::Value| json!({"base":base,"revision":base+1,"removed":[],"changed":[{"key":1,"node":node}]});
+        let first = snapshot.update(&patch(0, &b)).unwrap();
+        assert_eq!(first.positions, 5);
+        for key in ["attributes", "positions", "data"] {
+            b.as_object_mut().unwrap().remove(key);
+        }
+        for invalid in [
+            json!([{"index":0},{"index":0}]),
+            json!([{"index":2}]),
+            json!([{"index":1,"scale":0}]),
+            json!([{"index":0,"color":"invalid"}]),
+        ] {
+            b["updates"] = invalid;
+            assert!(snapshot.update(&patch(1, &b)).is_err());
+        }
+        b["updates"] = json!([{"index":1,"position":[0,3,0]}]);
+        let delta = snapshot.update(&patch(1, &b)).unwrap();
+        assert_eq!(delta.positions, 1);
+        assert_eq!(delta.scene.batches[0].vertices(), 3);
+        b["attributes"] = json!({"colors":["#00FF00"]});
+        assert!(snapshot.update(&patch(2, &b)).is_err());
+        b["attributes"] = json!({});
+        b["custom"] = json!(false);
+        assert_eq!(
+            snapshot.update(&patch(2, &b)).unwrap().scene.batches[0].vertices(),
+            0
+        );
+    }
+
+    #[test]
     fn patches_share_data_and_reject_stale_or_invalid_edits_atomically() {
         let mut snapshot = Snapshot::default();
         let mut batch = solid(1);
@@ -1005,6 +1070,47 @@ mod tests {
             .unwrap();
         assert!(empty.scene.batches.is_empty());
         assert!(snapshot.update(&patch(0, 5, &batch)).is_err());
+    }
+
+    #[test]
+    #[ignore = "instance patch benchmark"]
+    fn benchmark_instance_updates() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        let mut graph = Graph::new(&mut world);
+        let mut snapshot = Snapshot::default();
+        let mut batch = solid(1);
+        batch["type"] = json!("batch");
+        const N: usize = 10_000;
+        for sparse in [false, true] {
+            let mut times = Vec::new();
+            for i in 0..36 {
+                let mut node = batch.clone();
+                let y = i % 2;
+                if sparse {
+                    node["updates"] = json!([{"index":N-1,"position":[0,y,0]}]);
+                } else {
+                    node["positions"] = json!(vec![[0, 0, 0]; N]);
+                    node["positions"][N - 1][1] = json!(y);
+                }
+                let base = snapshot.revision;
+                let patch = json!({"base":base,"revision":base+1,"removed":[],"changed":[{"key":1,"node":node}]});
+                let start = std::time::Instant::now();
+                let update = snapshot.update(&patch).unwrap();
+                assert_eq!(update.positions, if sparse { 1 } else { N });
+                graph.apply(&mut world, update.scene);
+                if i >= 5 {
+                    times.push(start.elapsed());
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "sync instances={N} sparse={sparse} median_us={:.2} p95_us={:.2}",
+                times[15].as_secs_f64() * 1e6,
+                times[29].as_secs_f64() * 1e6
+            );
+        }
     }
 
     #[test]

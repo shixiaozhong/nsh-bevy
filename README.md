@@ -39,6 +39,13 @@ export function Scene() {
 
 `.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
+## 第十三阶段 · 资源预加载和实例更新
+
+在 `examples/playground` 目录运行 `nsh run fixtures/Resources.tsx --target windows`。点击“移动实例”和“查询位置”，观察同一块梯形在新位置的命中下标和传输坐标数。点击“应用资源”即可使用已加载的泵组和贴图。
+
+- [资源与实例接口](docs/api.md#资源预加载和实例更新) 介绍 `useGLTF`、`useTexture`、自定义网格和实例属性。
+- [可运行示例](examples/playground/fixtures/Resources.tsx) 演示用 `updates` 修改指定下标，移除覆盖项后恢复原始状态。
+
 ## 第十二阶段 · 相机与交互
 
 运行 `.\dev.ps1 run`，进入“应用实验室 → 变换编辑”。在透视、正交、正面之间切换，选择“移动”后抓住蓝色零件沿屏幕平面拖动。拖动背景仍能旋转相机。需要精确调整时使用轴手柄或侧栏微调。
