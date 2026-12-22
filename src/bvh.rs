@@ -1,7 +1,9 @@
 //! A local-space BVH over equal-sized instances. Moving the batch does not
 //! invalidate it. A leaf is only a broad phase; the mesh still decides the hit.
-use crate::picking::overlaps;
-use bevy::{camera::primitives::Aabb, prelude::*};
+use bevy::{
+    prelude::*,
+    shape::{Aabb3d, RayCast3d},
+};
 
 pub struct Index {
     nodes: Vec<Node>,
@@ -9,7 +11,7 @@ pub struct Index {
 }
 
 struct Node {
-    bounds: Aabb,
+    bounds: Aabb3d,
     first: usize,
     end: usize,
     skip: usize,
@@ -39,7 +41,7 @@ impl Index {
         let slot = self.nodes.len();
         let pad = half + (lo.abs().max(hi.abs()) + Vec3::ONE) * 1e-6;
         self.nodes.push(Node {
-            bounds: Aabb::from_min_max(lo - pad, hi + pad),
+            bounds: Aabb3d::from_min_max(lo - pad, hi + pad),
             first,
             end,
             skip: 0,
@@ -56,73 +58,25 @@ impl Index {
         self.nodes[slot].skip = self.nodes.len();
     }
 
-    pub fn visit(&self, origin: Vec3, dir: Vec3, mut emit: impl FnMut(usize)) {
+    pub fn visit(&self, origin: Vec3, dir: Vec3, mut emit: impl FnMut(usize, &RayCast3d)) {
+        // Only membership matters here. Distances are compared in world space later.
+        let Ok(direction) = Dir3::new(dir) else {
+            return;
+        };
+        let ray = RayCast3d::new(origin, direction, f32::INFINITY);
         let mut at = 0;
         while at < self.nodes.len() {
             let n = &self.nodes[at];
-            if !overlaps(origin, dir, &n.bounds, f32::INFINITY) {
+            if ray.aabb_intersection_at(&n.bounds).is_none() {
                 at = n.skip;
                 continue;
             }
             at += 1;
             if at == n.skip {
                 for &i in &self.order[n.first..n.end] {
-                    emit(i);
+                    emit(i, &ray);
                 }
             }
-        }
-    }
-}
-
-// At most one worker per interactive canvas. Queued jobs hold weak references
-// so replacing a scene does not pin its buffers. A full queue falls back to
-// the same lazy path as a small batch.
-use std::sync::{Arc, OnceLock, Weak, mpsc};
-struct Job {
-    points: Weak<[[f32; 3]]>,
-    size: [f32; 3],
-    slot: Weak<OnceLock<Index>>,
-}
-
-#[derive(Default)]
-pub struct Builder(Option<mpsc::SyncSender<Job>>);
-impl Builder {
-    pub fn schedule(
-        &mut self,
-        points: &Arc<[[f32; 3]]>,
-        size: [f32; 3],
-        slot: &Arc<OnceLock<Index>>,
-    ) {
-        if points.len() < 1000 || slot.get().is_some() || Arc::weak_count(slot) > 0 {
-            return;
-        }
-        if self.0.is_none() {
-            let (tx, rx) = mpsc::sync_channel::<Job>(50);
-            let worker = std::thread::Builder::new()
-                .name("nsh-bevy-picking".into())
-                .spawn(move || {
-                    for job in rx {
-                        if let (Some(slot), Some(points)) =
-                            (job.slot.upgrade(), job.points.upgrade())
-                        {
-                            slot.get_or_init(|| Index::build(&points, job.size));
-                        }
-                    }
-                });
-            if let Err(e) = worker {
-                log::warn!("拾取索引改用按需构建：{e}");
-                return;
-            }
-            self.0 = Some(tx);
-        }
-        let job = Job {
-            points: Arc::downgrade(points),
-            size,
-            slot: Arc::downgrade(slot),
-        };
-        if let Err(mpsc::TrySendError::Disconnected(_)) = self.0.as_ref().unwrap().try_send(job) {
-            self.0 = None;
-            log::warn!("拾取索引线程已退出，改用按需构建");
         }
     }
 }

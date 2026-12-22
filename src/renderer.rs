@@ -36,7 +36,6 @@ pub struct Scene {
     pending: Option<Update>,
     textures: crate::texture::Cache,
     snapshot: Snapshot,
-    builder: crate::bvh::Builder,
     monitor: Monitor,
     invalid: Option<String>,
     asset_failed: bool,
@@ -169,8 +168,13 @@ impl Scene {
             }
         };
         log::info!("Bevy asset root: {}", assets.display());
+        // NSH waits for each submission. Limit per-frame scheduling overhead
+        // without restricting background asset loading or BVH construction.
+        let mut pools = TaskPoolPlugin::default();
+        pools.task_pool_options.compute.max_threads = 1;
         app.add_plugins(
             DefaultPlugins
+                .set(pools)
                 .set(AssetPlugin {
                     file_path: assets.to_string_lossy().into_owned(),
                     ..default()
@@ -186,6 +190,8 @@ impl Scene {
                     ..default()
                 }),
         )
+        .init_resource::<crate::picking::SmallFaces>()
+        .add_systems(Last, crate::picking::track_small_faces)
         .insert_resource(ClearColor(Color::linear_rgb(0.047, 0.075, 0.135)));
         app.finish();
         self.connection.as_ref().unwrap().install();
@@ -426,8 +432,8 @@ impl GpuRenderer for Scene {
             let previous = graph.count();
             graph.apply(world, update.scene);
             if update.interactive {
-                for batch in graph.batches.values() {
-                    batch.prewarm(&mut self.builder);
+                for batch in graph.batches.values_mut() {
+                    batch.prewarm();
                 }
             }
             if graph.count() < previous {

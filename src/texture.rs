@@ -1,7 +1,7 @@
-//! A per-canvas cache. File decoding and panorama conversion stay off the
-//! render thread. Only the current scene may promote results to Bevy assets.
+//! The scene retains texture handles by path and usage. Bevy owns background
+//! loading and asset lifetimes, including references held by the last valid scene.
 use bevy::{
-    asset::RenderAssetUsages,
+    asset::{LoadState, RenderAssetUsages},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox},
     prelude::*,
@@ -14,7 +14,6 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, Weak, mpsc},
 };
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
@@ -112,20 +111,10 @@ impl Panorama {
 }
 
 type Key = (String, Usage);
-type ResultSlot = Mutex<Option<Result<Image, String>>>;
-struct Job {
-    key: Key,
-    slot: Weak<ResultSlot>,
-}
-enum Entry {
-    Loading(Arc<ResultSlot>),
-    Ready(Handle<Image>),
-}
 
 #[derive(Default)]
 pub struct Cache {
-    worker: Option<mpsc::SyncSender<Job>>,
-    entries: HashMap<Key, Entry>,
+    entries: HashMap<Key, Handle<Image>>,
     used: HashSet<Key>,
     waiting: bool,
     limit: Option<usize>,
@@ -157,61 +146,25 @@ impl Cache {
                 self.limit.unwrap_or(32)
             ));
         }
-        if !self.entries.contains_key(&key) {
-            if self.worker.is_none() {
-                let (tx, rx) = mpsc::sync_channel::<Job>(32);
-                std::thread::Builder::new()
-                    .name("nsh-bevy-textures".into())
-                    .spawn(move || {
-                        for job in rx {
-                            let Some(slot) = job.slot.upgrade() else {
-                                continue;
-                            };
-                            let (path, usage) = job.key;
-                            let result = std::panic::catch_unwind(|| decode(&path, usage))
-                                .unwrap_or_else(|_| Err("解码器异常退出".into()))
-                                .map_err(|e| format!("纹理加载失败 {path}：{e}"));
-                            *slot.lock().unwrap() = Some(result);
-                        }
-                    })
-                    .map_err(|e| e.to_string())?;
-                self.worker = Some(tx);
-            }
-            let slot = Arc::default();
-            let job = Job {
-                key: key.clone(),
-                slot: Arc::downgrade(&slot),
-            };
-            match self.worker.as_ref().unwrap().try_send(job) {
-                Ok(()) => {}
-                // A newer scene can supersede queued work. Retry without blocking the renderer.
-                Err(mpsc::TrySendError::Full(_)) => {
-                    self.waiting = true;
-                    return Ok(None);
-                }
-                Err(mpsc::TrySendError::Disconnected(_)) => return Err("纹理加载线程已退出".into()),
-            }
-            self.entries.insert(key.clone(), Entry::Loading(slot));
-        }
-        let entry = self.entries.get_mut(&key).unwrap();
-        if let Entry::Loading(slot) = entry {
-            let Some(result) = slot.lock().unwrap().take() else {
+        let server = world.resource::<AssetServer>();
+        // A single path may need both linear and sRGB images. Use distinct assets
+        // and keep the bounded decoder rather than sharing one path's load settings.
+        let handle = self.entries.entry(key).or_insert_with(|| {
+            let path = path.to_owned();
+            server.add_async(async move {
+                std::panic::catch_unwind(|| decode(&path, usage))
+                    .unwrap_or_else(|_| Err("解码器异常退出".into()))
+                    .map_err(std::io::Error::other)
+            })
+        });
+        match server.load_state(handle.id()) {
+            LoadState::Loaded => Ok(Some(handle.clone())),
+            LoadState::Loading => {
                 self.waiting = true;
-                return Ok(None);
-            };
-            match result {
-                Ok(image) => {
-                    *entry = Entry::Ready(world.resource_mut::<Assets<Image>>().add(image))
-                }
-                Err(e) => {
-                    self.entries.remove(&key);
-                    return Err(e);
-                }
+                Ok(None)
             }
-        }
-        match entry {
-            Entry::Ready(handle) => Ok(Some(handle.clone())),
-            _ => unreachable!(),
+            LoadState::Failed(error) => Err(format!("纹理加载失败 {path}：{error}")),
+            LoadState::NotLoaded => Err(format!("纹理加载失败 {path}：资源未注册")),
         }
     }
 }
@@ -263,10 +216,8 @@ fn panorama(source: DynamicImage) -> Result<Image, String> {
         }
         *c = if linear {
             c.clamp(0., 65504.)
-        } else if *c <= 0.04045 {
-            *c / 12.92
         } else {
-            ((*c + 0.055) / 1.055).powf(2.4)
+            Srgba::gamma_function(*c)
         };
     }
     let size = (w / 4).next_power_of_two().clamp(64, 512);
@@ -347,28 +298,53 @@ mod tests {
     }
     #[test]
     fn cache_reuses_color_but_separates_data_and_releases_unused_maps() {
-        let mut world = World::default();
-        world.init_resource::<Assets<Image>>();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>();
         let mut cache = Cache::default();
         let path = "tile.png";
         for usage in [Usage::Color, Usage::Data] {
-            let slot = Mutex::new(Some(Ok(Image::default())));
-            cache
-                .entries
-                .insert((path.into(), usage), Entry::Loading(Arc::new(slot)));
+            let handle = app.world().resource::<AssetServer>().add(Image::default());
+            cache.entries.insert((path.into(), usage), handle);
         }
+        app.update();
+        let world = app.world_mut();
         cache.begin();
-        let color = cache.get(&mut world, path, Usage::Color).unwrap().unwrap();
-        let data = cache.get(&mut world, path, Usage::Data).unwrap().unwrap();
+        let color = cache.get(world, path, Usage::Color).unwrap().unwrap();
+        let data = cache.get(world, path, Usage::Data).unwrap().unwrap();
         assert_ne!(color, data);
         assert!(cache.finish());
         cache.begin();
-        assert_eq!(
-            cache.get(&mut world, path, Usage::Color).unwrap(),
-            Some(color)
-        );
+        assert_eq!(cache.get(world, path, Usage::Color).unwrap(), Some(color));
         assert!(cache.finish());
         assert_eq!(cache.entries.len(), 1);
+        cache.begin();
+        assert!(cache.finish());
+        assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn failed_async_texture_does_not_block_the_next_scene() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>();
+        let mut cache = Cache::default();
+        let path = "missing/nsh-bevy-test.png";
+        let start = std::time::Instant::now();
+        loop {
+            cache.begin();
+            match cache.get(app.world_mut(), path, Usage::Color) {
+                Ok(None) => assert!(!cache.finish()),
+                Ok(Some(_)) => panic!("unexpected texture"),
+                Err(error) => {
+                    assert!(error.contains(path));
+                    break;
+                }
+            }
+            assert!(start.elapsed().as_secs() < 5, "texture load did not finish");
+            app.update();
+            std::thread::yield_now();
+        }
         cache.begin();
         assert!(cache.finish());
         assert!(cache.entries.is_empty());

@@ -18,6 +18,10 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_post_process", "bevy_anti_alias",
     "bevy_gltf", "gltf_animation", "reflect_auto_register", "png", "jpeg",
 ] }
+# Use mesh queries without installing Bevy's window-driven pointer plugins.
+bevy_picking = { version = "=0.20.1", default-features = false, features = ["mesh_picking"] }
+# Background work only. NSH must finish rendering before presenting the frame.
+bevy_tasks = { version = "=0.20.1", features = ["multi_threaded"] }
 pollster = "0.4"
 log = "0.4"
 

@@ -1,10 +1,72 @@
 //! CPU picking in the camera and mesh transforms of the submitted frame.
 use crate::graph::Graph;
-use bevy::{camera::primitives::Aabb, mesh::PrimitiveTopology, prelude::*};
+use bevy::{
+    camera::primitives::Aabb,
+    math::Affine3A,
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+    shape::{Aabb3d, RayCast3d},
+};
+use bevy_picking::mesh_picking::ray_cast::{Backfaces, ray_mesh_intersection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+// Bevy 0.20 uses an absolute determinant threshold. Keep only the faces that
+// can fall below it even head-on. A small face may occlude a regular hit.
+#[derive(Resource, Default)]
+pub(crate) struct SmallFaces(HashMap<AssetId<Mesh>, Vec<[Vec3; 3]>>);
+
+pub(crate) fn track_small_faces(
+    mut events: MessageReader<AssetEvent<Mesh>>,
+    meshes: Res<Assets<Mesh>>,
+    mut cache: ResMut<SmallFaces>,
+) {
+    for event in events.read() {
+        let id = match *event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } => id,
+            AssetEvent::Removed { id } => {
+                cache.0.remove(&id);
+                continue;
+            }
+            _ => continue,
+        };
+        cache.0.remove(&id);
+        let Some(mesh) = meshes.get(id) else { continue };
+        let mut record = |[a, b, c]: [Vec3; 3]| {
+            let area_sq = (b - a).cross(c - a).length_squared();
+            if area_sq > 0. && area_sq <= f32::EPSILON * f32::EPSILON {
+                cache.0.entry(id).or_default().push([a, b, c]);
+            }
+        };
+        if let Ok(triangles) = mesh.triangles() {
+            triangles.for_each(|tri| record(tri.vertices));
+        } else if let Ok(None) = mesh.try_indices_option()
+            && let Ok(positions) = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION)
+            && let Some(points) = positions.as_float3()
+        {
+            let step = match mesh.primitive_topology() {
+                PrimitiveTopology::TriangleList => 3,
+                PrimitiveTopology::TriangleStrip => 1,
+                _ => continue,
+            };
+            for tri in points.array_windows::<3>().step_by(step) {
+                record(tri.map(Vec3::from));
+            }
+        }
+    }
+}
 
 #[derive(Component)]
 pub struct Target(pub u32);
+
+// The absolute linear part projects the half extents even for rotated,
+// mirrored and non-uniformly scaled descendants.
+pub(crate) fn world_bounds(transform: &Affine3A, bounds: &Aabb) -> Aabb3d {
+    Aabb3d::new(
+        transform.transform_point3a(bounds.center),
+        transform.matrix3.abs() * bounds.half_extents,
+    )
+}
 
 #[derive(Deserialize)]
 pub struct Request {
@@ -87,7 +149,10 @@ fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
         Option<&MeshMaterial3d<StandardMaterial>>,
     ), F>();
     let meshes = world.resource::<Assets<Mesh>>();
-    let mut closest = f32::INFINITY;
+    let small_faces = world.get_resource::<SmallFaces>();
+    // Reuse the reciprocal direction across candidates. Only invert the
+    // model transform for meshes that pass the world-space broad phase.
+    let mut broad = RayCast3d::from_ray(ray, f32::INFINITY);
     let mut result = None;
     for (entity, handle, pose, bounds, visible, material) in
         query.iter(world).chain(candidates.iter().filter_map(|&e| {
@@ -105,17 +170,14 @@ fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
             continue;
         }
         let transform = pose.affine();
-        if transform.matrix3.determinant() == 0.0 {
+        if let Some(bounds) = bounds
+            && broad
+                .aabb_intersection_at(&world_bounds(&transform, bounds))
+                .is_none()
+        {
             continue;
         }
-        let inverse = transform.inverse();
-        let origin = inverse.transform_point3(ray.origin);
-        // Leave the direction unnormalized: t stays in world units even for
-        // nonuniformly scaled descendants of rotated groups.
-        let dir = inverse.transform_vector3(*ray.direction);
-        if let Some(bounds) = bounds
-            && !overlaps(origin, dir, bounds, closest)
-        {
+        if transform.matrix3.determinant() == 0.0 {
             continue;
         }
         if let Some(material) =
@@ -127,13 +189,16 @@ fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
         let Some(mesh) = meshes.get(&handle.0) else {
             continue;
         };
-        let Some(t) = nearest(mesh, origin, dir, closest) else {
+        let small = small_faces.and_then(|cache| cache.0.get(&handle.id()));
+        let Some(t) = nearest(mesh, ray, &transform, small.map_or(&[], Vec::as_slice))
+            .filter(|&distance| distance < broad.max)
+        else {
             continue;
         };
         let Some((id, node_name)) = owner(world, entity) else {
             continue;
         };
-        closest = t;
+        broad.max = t;
         result = Some(Hit {
             id,
             node_name,
@@ -147,72 +212,72 @@ fn cast_filtered<F: bevy::ecs::query::QueryFilter>(
     result
 }
 
-pub(crate) fn overlaps(o: Vec3, d: Vec3, b: &Aabb, mut far: f32) -> bool {
-    let mut near = 0f32;
-    for i in 0..3 {
-        let (lo, hi) = (b.min()[i] - o[i], b.max()[i] - o[i]);
-        if d[i] == 0. {
-            if lo > 0. || hi < 0. {
-                return false;
-            }
-        } else {
-            let (a, z) = (lo / d[i], hi / d[i]);
-            near = near.max(a.min(z));
-            far = far.min(a.max(z));
-            if near > far {
-                return false;
-            }
+fn nearest(mesh: &Mesh, ray: Ray3d, transform: &Affine3A, small: &[[Vec3; 3]]) -> Option<f32> {
+    let points = mesh
+        .try_attribute(Mesh::ATTRIBUTE_POSITION)
+        .ok()?
+        .as_float3()?;
+    let passes = match mesh.primitive_topology() {
+        PrimitiveTopology::TriangleList => 1,
+        // Every third strip triangle forms a list. Both faces are pickable, so
+        // alternating winding needs no conversion or temporary index buffer.
+        PrimitiveTopology::TriangleStrip => 3,
+        _ => return None,
+    };
+    let regular = match mesh.try_indices_option().ok()? {
+        Some(Indices::U16(v)) => cast_lists(ray, transform, points, Some(v), passes),
+        Some(Indices::U32(v)) => cast_lists(ray, transform, points, Some(v), passes),
+        None => cast_lists::<u32>(ray, transform, points, None, passes),
+    };
+    let mut best = regular.unwrap_or(f32::INFINITY);
+    for &[a, b, c] in small {
+        let u = b - a;
+        let v = c - a;
+        // Rebase at the first vertex and express the edges in local units.
+        // The inverse scale in the transform keeps the hit in world units.
+        let unit = u.length().max(v.length());
+        let points = [[0.; 3], (u / unit).to_array(), (v / unit).to_array()];
+        let pose = *transform
+            * Affine3A::from_scale_rotation_translation(Vec3::splat(unit), Quat::IDENTITY, a);
+        if let Some(hit) =
+            ray_mesh_intersection::<u32>(ray, &pose, &points, None, None, None, Backfaces::Include)
+        {
+            best = best.min(hit.distance);
         }
     }
-    true
+    best.is_finite().then_some(best)
 }
 
-fn nearest(mesh: &Mesh, origin: Vec3, dir: Vec3, limit: f32) -> Option<f32> {
-    let mut best = limit;
-    // Two-sided Möller–Trumbore. Broad-phase AABBs alone would hit empty
-    // corners on spheres and gaps between parts of imported models.
-    let mut test = |[a, b, c]: [Vec3; 3]| {
-        let (u, v) = (b - a, c - a);
-        let p = dir.cross(v);
-        let det = u.dot(p);
-        if det.abs() <= f32::EPSILON * u.length() * p.length() {
-            return;
-        }
-        let offset = origin - a;
-        let x = offset.dot(p) / det;
-        if !(0.0..=1.).contains(&x) {
-            return;
-        }
-        let q = offset.cross(u);
-        let y = dir.dot(q) / det;
-        if y < 0. || x + y > 1. {
-            return;
-        }
-        let t = v.dot(q) / det;
-        if t >= 0. && t < best {
-            best = t;
-        }
-    };
-    if let Ok(triangles) = mesh.triangles() {
-        for tri in triangles {
-            test(tri.vertices);
-        }
-    } else {
-        // glTF can omit its index buffer.
-        let points = mesh
-            .try_attribute(Mesh::ATTRIBUTE_POSITION)
-            .ok()?
-            .as_float3()?;
-        let stride = match mesh.primitive_topology() {
-            PrimitiveTopology::TriangleList => 3,
-            PrimitiveTopology::TriangleStrip => 1,
-            _ => return None,
-        };
-        for p in points.windows(3).step_by(stride) {
-            test([p[0].into(), p[1].into(), p[2].into()]);
-        }
+fn cast_lists<I: Copy + TryInto<usize>>(
+    ray: Ray3d,
+    transform: &Affine3A,
+    points: &[[f32; 3]],
+    indices: Option<&[I]>,
+    passes: usize,
+) -> Option<f32> {
+    fn triples<T>(data: &[T], start: usize) -> Option<&[T]> {
+        let tail = data.get(start..)?;
+        (tail.len() >= 3).then_some(tail.as_chunks::<3>().0.as_flattened())
     }
-    (best < limit).then_some(best)
+
+    (0..passes)
+        .filter_map(|start| {
+            let (vertices, list) = match indices {
+                Some(v) => (points, Some(triples(v, start)?)),
+                None => (triples(points, start)?, None),
+            };
+            ray_mesh_intersection(
+                ray,
+                transform,
+                vertices,
+                None,
+                list,
+                None,
+                Backfaces::Include,
+            )
+            .map(|hit| hit.distance)
+        })
+        .min_by(f32::total_cmp)
 }
 
 #[cfg(test)]
@@ -247,10 +312,113 @@ mod tests {
     }
 
     #[test]
+    fn off_center_bounds_keep_mirrored_rotated_mesh_pickable() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[2.0_f32, -1., 0.], [4., -1., 0.], [3., 1., 0.]],
+        );
+        let handle = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        let pose = Transform::from_xyz(2., 4., 1.)
+            .with_scale(Vec3::new(-2., 0.5, 1.))
+            .with_rotation(Quat::from_rotation_z(0.7));
+        let eye = pose.transform_point(Vec3::new(3.6, -0.6, 5.));
+        world.spawn((
+            Mesh3d(handle),
+            GlobalTransform::from(pose),
+            Aabb::from_min_max(Vec3::new(2., -1., 0.), Vec3::new(4., 1., 0.)),
+            Target(5),
+            InheritedVisibility::VISIBLE,
+        ));
+        let hit = cast(&mut world, Ray3d::new(eye, Dir3::NEG_Z)).unwrap();
+        assert!((hit.distance - 5.).abs() < 0.0001);
+    }
+
+    #[test]
     fn sphere_corners_do_not_intercept_background() {
         let sphere = Mesh::from(Sphere::new(1.));
-        assert!(nearest(&sphere, Vec3::new(0.9, 0.9, 3.), Vec3::NEG_Z, 10.).is_none());
-        assert!(nearest(&sphere, Vec3::Z * 3., Vec3::NEG_Z, 10.).is_some());
+        let cast = |eye| {
+            nearest(
+                &sphere,
+                Ray3d::new(eye, Dir3::NEG_Z),
+                &Affine3A::IDENTITY,
+                &[],
+            )
+        };
+        assert!(cast(Vec3::new(0.9, 0.9, 3.)).is_none());
+        assert!(cast(Vec3::Z * 3.).is_some());
+    }
+
+    #[test]
+    fn tiny_faces_still_occlude_larger_faces_in_the_same_mesh() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![
+                [-1.0_f32, -1., 0.],
+                [1., -1., 0.],
+                [0., 1., 0.],
+                [-0.0001, -0.0001, 1.],
+                [0.0001, -0.0001, 1.],
+                [0., 0.0001, 1.],
+            ],
+        );
+        let ray = Ray3d::new(Vec3::Z * 3., Dir3::NEG_Z);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<SmallFaces>()
+            .add_systems(Last, track_small_faces);
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        app.world_mut().spawn((
+            Mesh3d(handle.clone()),
+            GlobalTransform::IDENTITY,
+            Target(1),
+            InheritedVisibility::VISIBLE,
+        ));
+        app.update();
+        let distance = cast(app.world_mut(), ray).unwrap().distance;
+        assert!((distance - 2.).abs() < 0.0001, "{distance}");
+        app.world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .get_mut(&handle)
+            .unwrap()
+            .insert_indices(Indices::U16(vec![0, 1, 2]));
+        app.update();
+        assert_eq!(cast(app.world_mut(), ray).unwrap().distance, 3.);
+        assert!(app.world().resource::<SmallFaces>().0.is_empty());
+    }
+
+    #[test]
+    fn picks_all_strip_offsets_from_both_sides_with_or_without_indices() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleStrip, default());
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![
+                [0.0_f32, 0., 0.],
+                [0., 1., 0.],
+                [1., 0., 0.],
+                [1., 1., 0.],
+                [2., 0., 0.],
+            ],
+        );
+        for indices in [
+            None,
+            Some(Indices::U16(vec![0, 1, 2, 3, 4])),
+            Some(Indices::U32(vec![0, 1, 2, 3, 4])),
+        ] {
+            if let Some(indices) = indices {
+                mesh.insert_indices(indices);
+            }
+            for (x, y) in [(0.2, 0.2), (0.8, 0.8), (1.2, 0.2)] {
+                for dir in [Dir3::Z, Dir3::NEG_Z] {
+                    let ray = Ray3d::new(Vec3::new(x, y, -dir.z), dir);
+                    assert_eq!(nearest(&mesh, ray, &Affine3A::IDENTITY, &[]), Some(1.));
+                }
+            }
+        }
     }
 
     fn field(count: usize) -> (World, Graph) {

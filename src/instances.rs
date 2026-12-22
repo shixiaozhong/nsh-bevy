@@ -6,7 +6,8 @@ use crate::{
     material::Paint,
     picking::Target,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, shape::Aabb3d};
+use bevy_tasks::{AsyncComputeTaskPool, Task};
 use serde::Deserialize;
 use std::sync::{Arc, OnceLock};
 
@@ -60,6 +61,7 @@ pub struct Instances {
     children: Vec<Entity>,
     spec: Batch,
     index: Arc<OnceLock<Index>>,
+    prebuild: Option<Task<()>>,
 }
 
 impl Instances {
@@ -67,8 +69,20 @@ impl Instances {
         self.children.len()
     }
 
-    pub fn prewarm(&self, builder: &mut crate::bvh::Builder) {
-        builder.schedule(&self.spec.positions, self.spec.size, &self.index);
+    pub fn prewarm(&mut self) {
+        if self.spec.positions.len() < 1000 || self.index.get().is_some() || self.prebuild.is_some()
+        {
+            return;
+        }
+        // Dropping a batch cancels queued work. A pick can still build the index first.
+        let slot = Arc::downgrade(&self.index);
+        let points = Arc::downgrade(&self.spec.positions);
+        let size = self.spec.size;
+        self.prebuild = Some(AsyncComputeTaskPool::get().spawn(async move {
+            if let (Some(slot), Some(points)) = (slot.upgrade(), points.upgrade()) {
+                slot.get_or_init(|| Index::build(&points, size));
+            }
+        }));
     }
 
     pub fn candidates(&self, world: &World, ray: Ray3d, out: &mut Vec<Entity>) {
@@ -86,10 +100,21 @@ impl Instances {
         let index = self
             .index
             .get_or_init(|| Index::build(&self.spec.positions, self.spec.size));
+        // Reject other members of a hit leaf before looking up their ECS components.
+        let half = Vec3::from(self.spec.size) * 0.5;
         index.visit(
             inv.transform_point3(ray.origin),
             inv.transform_vector3(*ray.direction),
-            |i| out.push(self.children[i]),
+            |i, local_ray| {
+                let center = Vec3::from(self.spec.positions[i]);
+                let pad = (center.abs() + Vec3::ONE) * 1e-6;
+                if local_ray
+                    .aabb_intersection_at(&Aabb3d::new(center, half + pad))
+                    .is_some()
+                {
+                    out.push(self.children[i]);
+                }
+            },
         );
     }
 
@@ -179,6 +204,7 @@ impl Instances {
             children,
             spec,
             index: Arc::default(),
+            prebuild: None,
         }
     }
 }
@@ -189,7 +215,9 @@ mod tests {
     use serde_json::json;
     #[test]
     fn reuses_handles_and_retained_indices() {
-        let mut world = World::new();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let world = app.world_mut();
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Assets<Mesh>>();
         let parent = world.spawn_empty().id();
@@ -203,30 +231,27 @@ mod tests {
             )
             .unwrap()
         };
-        let first = Instances::update(&mut world, None, parent, &mesh, spec(100));
+        let mut first = Instances::update(world, None, parent, &mesh, spec(1000));
         let keep = first.children[0];
         let removed = first.children[99];
         let handle = first.material.clone();
-        first
-            .index
-            .set(Index::build(&first.spec.positions, first.spec.size))
-            .ok()
-            .unwrap();
-        let mut tint = spec(100);
+        first.prewarm();
+        pollster::block_on(first.prebuild.take().unwrap());
+        let mut tint = spec(1000);
         tint.material.color = "#bb0000".into();
-        let first = Instances::update(&mut world, Some(first), parent, &mesh, tint);
+        let first = Instances::update(world, Some(first), parent, &mesh, tint);
         assert!(first.index.get().is_some());
         let mut next = spec(5);
         Arc::make_mut(&mut next.positions)[0][0] = 4.;
         next.material.color = "#990000".into();
-        let second = Instances::update(&mut world, Some(first), parent, &mesh, next);
+        let second = Instances::update(world, Some(first), parent, &mesh, next);
         assert!(second.index.get().is_none());
         assert_eq!(keep, second.children[0]);
         assert_eq!(world.get::<Transform>(keep).unwrap().translation.x, 4.);
         assert_eq!(handle, second.material);
         assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 1);
         assert!(world.get_entity(removed).is_err());
-        second.remove(&mut world);
+        second.remove(world);
         assert!(world.get_entity(keep).is_err());
         assert!(
             !world

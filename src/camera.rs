@@ -1,5 +1,5 @@
 //! Frame the visible bounds after Bevy propagates hierarchy transforms.
-use crate::picking::Target;
+use crate::picking::{Target, world_bounds};
 use bevy::{camera::primitives::Aabb, prelude::*};
 use serde::Deserialize;
 
@@ -54,13 +54,9 @@ impl Focus {
             {
                 continue;
             }
-            let a = t.affine();
-            let center = a.transform_point3a(b.center);
-            let extent = a.matrix3.x_axis.abs() * b.half_extents.x
-                + a.matrix3.y_axis.abs() * b.half_extents.y
-                + a.matrix3.z_axis.abs() * b.half_extents.z;
-            lo = lo.min((center - extent).into());
-            hi = hi.max((center + extent).into());
+            let bounds = world_bounds(&t.affine(), b);
+            lo = lo.min(bounds.min.into());
+            hi = hi.max(bounds.max.into());
         }
         let Some(Projection::Perspective(p)) = world.get::<Projection>(camera) else {
             return Err("需要透视相机".into());
