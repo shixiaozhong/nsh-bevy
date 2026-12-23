@@ -1,10 +1,10 @@
 # nsh-bevy
 
-Windows 上的混合型 NSH 组件库。在 TSX 中声明相机、光照和几何体，Bevy 直接渲染到 NSH 的 `gpuView`。库不创建窗口，不调用 `mount`，由宿主应用负责布局和交互。
+混合型 NSH 3D 组件库。在 TSX 中声明相机、光照和几何体，Bevy 直接渲染到 NSH 的 `gpuView`。库不创建窗口，不调用 `mount`，由宿主应用负责布局和交互。
 
 ## 接入现有应用
 
-需要 NSH CLI 0.11.0、Windows x64、DX12 驱动、Rust MSVC 工具链和 Visual Studio C++ Build Tools（含 Windows SDK）。库使用 Bevy 0.20.1。首次接入会编译原生宿主，纯 TSX 热更新无法向旧宿主添加原生渲染器。
+需要 NSH CLI 0.11.0 和 Rust 工具链，库使用 Bevy 0.20.1。Windows（DX12）需要 MSVC 与 Visual Studio C++ Build Tools（含 Windows SDK）；macOS（Metal）需要 Xcode Command Line Tools；Web（WebGPU）需要 `rustup target add wasm32-unknown-unknown`、`clang`、`llvm-ar` 及与运行时同版本的 `wasm-bindgen-cli`。首次接入会编译原生或 Web 运行时，纯 TSX 热更新无法向旧宿主添加原生渲染器。
 
 在**应用目录**执行，路径指向本仓库根目录。开发期间请保留该目录。
 
@@ -268,4 +268,4 @@ Get-Content -Raw -Encoding utf8 scripts/verify-window.js | nsh test --attach=879
 - `src/device.rs` 管理共享设备的错误通知。`src/renderer.rs` 处理设备匹配、渲染目标和帧调度。`src/graph.rs` 校验场景、同步 ECS 和复用材质。`src/model.rs` 负责 glTF 实例和加载状态。`src/animation.rs` 绑定实例动画，`src/environment.rs` 管理照明和辅助几何，`src/instances.rs` 复用批量对象。`src/nodes.rs` 处理节点覆盖，`src/camera.rs` 计算取景。`src/geometry.rs` 构造自定义三角网格和线条，`src/texture.rs` 加载贴图与环境光，`src/material.rs` 处理材质，`src/picking.rs` 执行射线拾取。
 - [组件参数和设备限制](docs/architecture.md) · [示例交互设计](examples/playground/DESIGN.md)
 
-已验证 Windows DX12 下的单画布、同窗双画布和本地路径依赖。私有仓库存放源码，尚未发布组件包。未验证显卡驱动实际重置后的宿主自动恢复、Web 或移动端。
+已验证 Windows DX12、macOS Metal 与浏览器 WebGPU 下的单画布、同窗双画布和本地路径依赖（模型、贴图与 HDR 支持相对路径或 NSH `?url` 导入的 `asset:/` URI）。私有仓库存放源码，尚未发布组件包。未验证 Linux、移动端或显卡驱动实际重置后的宿主自动恢复。

@@ -2,7 +2,7 @@ import { open, test } from "nsh/test";
 
 test("batch grows to ten thousand, picks center, recolors and shrinks", async () => {
   const app = await open("./App.tsx", { width: 1040, height: 680 });
-  const backend = /^(Dx12|Metal|Vulkan|Gl) · 1 批 · /;
+  const backend = /^(Dx12|Metal|Vulkan|Gl|BrowserWebGpu) · 1 批 · /;
   const ready = (count: number) => app.waitUntil(
     () => app.texts().some((t) => backend.test(t) && t.endsWith(" · " + count + " 个实例")),
     { timeout: 20000 },

@@ -1,7 +1,8 @@
 use crate::{device::Connection, stats::Monitor};
+use bevy::platform::time::Instant;
 use nsh_gpu::GpuWaker;
 use serde::Deserialize;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::{
     app::SubApps,
@@ -71,6 +72,7 @@ pub struct Scene {
 #[derive(Resource)]
 struct Failure(String);
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fallback_adapter(
     device: &wgpu::Device,
     instance: &wgpu::Instance,
@@ -119,25 +121,32 @@ fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
             RenderInstance::new(instance.clone()),
         ));
     }
-    let backends = wgpu::Backends::from(info.backend);
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends,
-        flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = fallback_adapter(cx.device(), &instance, backends, &info)?;
-    log::info!(
-        "NSH GPU: {} ({:?}), matched fallback adapter",
-        info.name,
-        info.backend
-    );
-    Ok(RenderCreation::manual(
-        cx.device().clone().into(),
-        RenderQueue::new(cx.queue().clone()),
-        RenderAdapterInfo::new(info),
-        RenderAdapter::new(adapter),
-        RenderInstance::new(instance),
-    ))
+    #[cfg(target_arch = "wasm32")]
+    {
+        Err("WebGPU 渲染器需要宿主提供 Adapter 与 Instance".into())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let backends = wgpu::Backends::from(info.backend);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = fallback_adapter(cx.device(), &instance, backends, &info)?;
+        log::info!(
+            "NSH GPU: {} ({:?}), matched fallback adapter",
+            info.name,
+            info.backend
+        );
+        Ok(RenderCreation::manual(
+            cx.device().clone().into(),
+            RenderQueue::new(cx.queue().clone()),
+            RenderAdapterInfo::new(info),
+            RenderAdapter::new(adapter),
+            RenderInstance::new(instance),
+        ))
+    }
 }
 
 impl Scene {
@@ -196,14 +205,17 @@ impl Scene {
         };
         let mut app = App::new();
         // No winit or pipelined rendering. Finish submission before NSH presents.
-        let assets = match std::env::current_dir() {
-            Ok(dir) => dir.join("assets"),
+        #[cfg(not(target_arch = "wasm32"))]
+        let asset_root = match std::env::current_dir() {
+            Ok(dir) => dir.join("assets").to_string_lossy().into_owned(),
             Err(err) => {
                 self.failure = Some(err.to_string());
                 return;
             }
         };
-        log::info!("Bevy asset root: {}", assets.display());
+        #[cfg(target_arch = "wasm32")]
+        let asset_root = "/assets".to_owned();
+        log::info!("Bevy asset root: {asset_root}");
         // NSH waits for each submission. Limit per-frame scheduling overhead
         // without restricting background asset loading or BVH construction.
         let mut pools = TaskPoolPlugin::default();
@@ -215,7 +227,7 @@ impl Scene {
                 .disable::<bevy::log::LogPlugin>()
                 .set(pools)
                 .set(AssetPlugin {
-                    file_path: assets.to_string_lossy().into_owned(),
+                    file_path: asset_root,
                     ..default()
                 })
                 .set(WindowPlugin {
@@ -427,6 +439,10 @@ impl GpuRenderer for Scene {
         self.failure.is_none()
             && self.invalid.is_none()
             && ((self.view_error.is_none() && self.monitor.active())
+                || self.pending.is_some()
+                || self.rebuild
+                || self.view_dirty
+                || self.focus.is_some()
                 || self.loading
                 || self.preloading
                 || self.playing
@@ -435,6 +451,18 @@ impl GpuRenderer for Scene {
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
+        self.render_frame(frame);
+        #[cfg(target_arch = "wasm32")]
+        if self.animating()
+            && let Some(wake) = &self.wake
+        {
+            wake.wake();
+        }
+    }
+}
+
+impl Scene {
+    fn render_frame(&mut self, frame: &mut GpuFrame<'_>) {
         let changed = self
             .connection
             .as_ref()
@@ -720,6 +748,6 @@ impl GpuRenderer for Scene {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "recovery_test.rs"]
 mod recovery_test;

@@ -4,6 +4,7 @@ import {
   useGLTF, useTexture, type InstanceUpdate, type MeshData, type Vec3,
 } from "nsh-bevy";
 import { Action } from "../src/ui";
+import { pump, weave } from "../src/assets";
 
 const tile: MeshData = {
   positions: [[-0.72, -0.6, 0], [0.72, -0.6, 0], [0.54, 0.6, 0], [-0.54, 0.6, 0]],
@@ -17,8 +18,8 @@ const colors = ["#36CDBE", "#5DA9FF", "#36CDBE"];
 const edit: InstanceUpdate[] = [{ index: 1, position: [0, 1.45, 0], rotation: [0, 0, 0.65], scale: 0.9, color: "#FF853E" }];
 
 function Tiles(props: { moved: boolean; show: boolean }) {
-  const model = useGLTF("pump.glb");
-  const texture = useTexture("weave.png");
+  const model = useGLTF(pump);
+  const texture = useTexture(weave);
   return <>
     <Instances id="tiles" geometry={tile} positions={centers} rotations={angles} scales={sizes} colors={colors}
       updates={props.moved ? edit : undefined} material={{ unlit: true, map: props.show ? texture.src : undefined }} />

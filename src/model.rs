@@ -16,9 +16,28 @@ pub struct Source {
     pub scene: Option<usize>,
 }
 
+pub(crate) fn resolve_path(path: &str) -> &str {
+    let Some(rest) = path.strip_prefix("asset:/") else {
+        return path;
+    };
+    let rest = rest.trim_start_matches('/');
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rest.strip_prefix("assets/").unwrap_or(rest)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        rest
+    }
+}
+
 impl Source {
     pub fn validate(&self) -> Result<(), String> {
-        let path = &self.src;
+        let path = self
+            .src
+            .strip_prefix("asset:/")
+            .map(|rest| rest.trim_start_matches('/'))
+            .unwrap_or(&self.src);
         if path.len() > 512
             || path.contains([':', '#', '?', '\\', '\0'])
             || path
@@ -52,7 +71,7 @@ pub(crate) fn request(world: &World, path: &str) -> Handle<Gltf> {
             settings.load_cameras = false;
             settings.load_lights = false;
         })
-        .load(path.to_owned())
+        .load(resolve_path(path).to_owned())
 }
 
 pub(crate) fn ready(world: &World, asset: &Handle<Gltf>, path: &str) -> Result<bool, String> {
@@ -194,6 +213,22 @@ mod tests {
             }
             .validate()
             .is_ok()
+        );
+        assert!(
+            Source {
+                src: "asset:/assets/pump.glb".into(),
+                scene: None
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            Source {
+                src: "asset:/../pump.glb".into(),
+                scene: None
+            }
+            .validate()
+            .is_err()
         );
     }
 }

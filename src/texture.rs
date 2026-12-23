@@ -24,6 +24,10 @@ pub enum Usage {
 }
 
 pub fn validate(path: &str, sky: bool) -> Result<(), String> {
+    let path = path
+        .strip_prefix("asset:/")
+        .map(|rest| rest.trim_start_matches('/'))
+        .unwrap_or(path);
     let ext = path
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
@@ -166,11 +170,20 @@ impl Cache {
         // and keep the bounded decoder rather than sharing one path's load settings.
         let handle = self.entries.entry(key).or_insert_with(|| {
             let path = path.to_owned();
-            server.add_async(async move {
-                std::panic::catch_unwind(|| decode(&path, usage))
-                    .unwrap_or_else(|_| Err("解码器异常退出".into()))
-                    .map_err(std::io::Error::other)
-            })
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                server.add_async(async move {
+                    std::panic::catch_unwind(|| decode(&path, usage))
+                        .unwrap_or_else(|_| Err("解码器异常退出".into()))
+                        .map_err(std::io::Error::other)
+                })
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                server.add_async(WasmSendFuture(async move {
+                    load_web(&path, usage).await.map_err(std::io::Error::other)
+                }))
+            }
         });
         Ok(handle.clone())
     }
@@ -184,15 +197,72 @@ pub(crate) fn ready(world: &World, handle: &Handle<Image>, path: &str) -> Result
         LoadState::NotLoaded => Err(format!("纹理加载失败 {path}：资源未注册")),
     }
 }
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+struct WasmSendFuture<F>(F);
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+// SAFETY: wasm32 without atomics runs on a single thread; AssetServer::add_async
+// requires Send even on single-threaded wasm targets.
+unsafe impl<F> Send for WasmSendFuture<F> {}
+
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+impl<F: std::future::Future> std::future::Future for WasmSendFuture<F> {
+    type Output = F::Output;
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        // SAFETY: structural pin projection of the sole inner future field.
+        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_web(path: &str, usage: Usage) -> Result<Image, String> {
+    use bevy::asset::io::{AssetReader, Reader, wasm::HttpWasmAssetReader};
+    let resolved = crate::model::resolve_path(path);
+    let reader = HttpWasmAssetReader::new("/assets");
+    let mut stream = reader
+        .read(Path::new(resolved))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    stream
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    let cursor = std::io::Cursor::new(bytes);
+    let image_reader = match image::ImageFormat::from_path(resolved) {
+        Ok(format) => ImageReader::with_format(cursor, format),
+        Err(_) => ImageReader::new(cursor)
+            .with_guessed_format()
+            .map_err(|e| e.to_string())?,
+    };
+    decode_reader(image_reader, usage)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn decode(path: &str, usage: Usage) -> Result<Image, String> {
+    let resolved = crate::model::resolve_path(path);
     let root = Path::new("assets")
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let file = root.join(path).canonicalize().map_err(|e| e.to_string())?;
+    let file = root
+        .join(resolved)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
     if !file.starts_with(root) || !file.is_file() {
         return Err("路径超出 assets 或不是文件".into());
     }
-    let mut reader = ImageReader::open(file).map_err(|e| e.to_string())?;
+    let reader = ImageReader::open(file).map_err(|e| e.to_string())?;
+    decode_reader(reader, usage)
+}
+
+fn decode_reader<R: std::io::BufRead + std::io::Seek>(
+    mut reader: ImageReader<R>,
+    usage: Usage,
+) -> Result<Image, String> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(4096);
     limits.max_image_height = Some(4096);
@@ -310,6 +380,9 @@ mod tests {
         }
         assert!(validate("images/纹理.PNG", false).is_ok());
         assert!(validate("light.hdr", true).is_ok());
+        assert!(validate("asset:/assets/weave.png", false).is_ok());
+        assert!(validate("asset:/assets/softbox.hdr", true).is_ok());
+        assert!(validate("asset:/../weave.png", false).is_err());
     }
     #[test]
     fn cache_reuses_color_but_separates_data_and_releases_unused_maps() {

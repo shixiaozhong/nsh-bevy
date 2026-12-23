@@ -42,8 +42,10 @@ export function importScene(text: string): SceneDocument {
     const base = {id,position:vector(o.position),rotation:vector(o.rotation),scale:vector(o.scale,true)};
     if (kind==="model") {
       const src=o.src;
-      if (typeof src!=="string" || src.length>512 || !/\.(gltf|glb)$/.test(src) ||
-        /[:#?\\\0]/.test(src) || src.split("/").some(p=>!p || /[ .]$/.test(p))) throw new Error("模型路径无效");
+      if (typeof src!=="string") throw new Error("模型路径无效");
+      const clean=src.startsWith("asset:/") ? src.slice("asset:/".length).replace(/^\/+/, "") : src;
+      if (clean.length>512 || !/\.(gltf|glb)$/.test(clean) ||
+        /[:#?\\\0]/.test(clean) || clean.split("/").some(p=>!p || /[ .]$/.test(p))) throw new Error("模型路径无效");
       return {...base,kind,src};
     }
     if ((kind!=="box" && kind!=="sphere") || typeof o.color!=="string" || !/^#[\da-fA-F]{6}$/.test(o.color))

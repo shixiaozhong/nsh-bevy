@@ -1,14 +1,11 @@
 //! Per-canvas measurements. No waiting for GPU results on the UI thread.
 use crate::graph::Graph;
-use bevy::{gltf::Gltf, prelude::*};
+use bevy::{gltf::Gltf, platform::time::Instant, prelude::*};
 use nsh_gpu::{GpuFrame, wgpu};
 use serde_json::{Value, json};
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Instant,
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 struct Timer {

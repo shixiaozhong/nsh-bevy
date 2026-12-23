@@ -1,6 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { AmbientLight, Box, Camera3D, Canvas3D, DirectionalLight, GLTFModel, Ground, OrbitControls, type CameraEffects } from "nsh-bevy";
 import { Action, Choices } from "./ui";
+import { pump } from "./assets";
 
 export function Quality() {
   const tone=signal(0), aa=signal(0), glow=signal(false), ao=signal(false), status=signal("载入中");
@@ -16,7 +17,7 @@ export function Quality() {
       <AmbientLight brightness={260} />
       <DirectionalLight position={[-3,5,3]} illuminance={3200} />
       <Ground size={12} y={-1.16} />
-      <GLTFModel src="pump.glb" />
+      <GLTFModel src={pump} />
       <Box position={[1.2,0.99,0]} size={[0.42,0.14,0.32]} material={{emissive:"#FF570A",emissiveIntensity:14}} />
     </Canvas3D>
     <View class="w-72 bg-card border-l border-border p-4 gap-4">

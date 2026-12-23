@@ -69,6 +69,7 @@ pub struct Connection {
 
 // wgpu-core IDs are scoped to the Instance. Two successive hosts can
 // allocate the same ID, even when the old device is still alive.
+#[cfg(not(target_arch = "wasm32"))]
 fn same_hal<A: wgpu::hal::Api>(a: &wgpu::Device, b: &wgpu::Device) -> Option<bool> {
     // SAFETY: only compare object identity while both HAL guards are held.
     // Neither the raw address nor a backend resource escapes this call.
@@ -82,19 +83,26 @@ fn same_hal<A: wgpu::hal::Api>(a: &wgpu::Device, b: &wgpu::Device) -> Option<boo
 }
 
 pub(crate) fn same_device(a: &wgpu::Device, b: &wgpu::Device) -> bool {
-    if a != b {
-        return false;
+    #[cfg(target_arch = "wasm32")]
+    {
+        a == b
     }
-    match a.adapter_info().backend {
-        #[cfg(target_os = "windows")]
-        wgpu::Backend::Dx12 => same_hal::<wgpu::hal::api::Dx12>(a, b).unwrap_or(true),
-        #[cfg(target_vendor = "apple")]
-        wgpu::Backend::Metal => same_hal::<wgpu::hal::api::Metal>(a, b).unwrap_or(true),
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
-        wgpu::Backend::Vulkan => same_hal::<wgpu::hal::api::Vulkan>(a, b).unwrap_or(true),
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
-        wgpu::Backend::Gl => same_hal::<wgpu::hal::api::Gles>(a, b).unwrap_or(true),
-        _ => true,
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if a != b {
+            return false;
+        }
+        match a.adapter_info().backend {
+            #[cfg(target_os = "windows")]
+            wgpu::Backend::Dx12 => same_hal::<wgpu::hal::api::Dx12>(a, b).unwrap_or(true),
+            #[cfg(target_vendor = "apple")]
+            wgpu::Backend::Metal => same_hal::<wgpu::hal::api::Metal>(a, b).unwrap_or(true),
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+            wgpu::Backend::Vulkan => same_hal::<wgpu::hal::api::Vulkan>(a, b).unwrap_or(true),
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+            wgpu::Backend::Gl => same_hal::<wgpu::hal::api::Gles>(a, b).unwrap_or(true),
+            _ => true,
+        }
     }
 }
 

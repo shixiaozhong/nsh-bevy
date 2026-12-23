@@ -2,6 +2,7 @@ import { signal, Text, View } from "nsh";
 import { AmbientLight, Axes, Camera3D, Canvas3D, DirectionalLight, GLTFModel,
   Grid, Ground, OrbitControls, PointLight, SpotLight } from "nsh-bevy";
 import { Action, Choices } from "./ui";
+import { pump } from "./assets";
 
 export function Lighting(props: { close: () => void }) {
   const lighting = signal(0);
@@ -37,7 +38,7 @@ export function Lighting(props: { close: () => void }) {
           <Grid y={-1.278} size={11} divisions={22} color="#475974" />
           <Axes position={[-3.2, -1.26, 1.8]} size={1.35} />
         </If>
-        <GLTFModel src="pump.glb" onLoad={info => clip.set(info.animations[0] ?? "缺少片段")}
+        <GLTFModel src={pump} onLoad={info => clip.set(info.animations[0] ?? "缺少片段")}
           animation={{ clip: "Disassemble", playing: playing(), loop: true,
             speed: [0.5, 1, 2][speed()], restart: restart(), time: time() }} />
       </Canvas3D>

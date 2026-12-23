@@ -2,6 +2,7 @@ import { signal, Scroll, Text, View } from "nsh";
 import { Camera3D, Canvas3D, DirectionalLight, EnvironmentMap, Line, Mesh, OrbitControls,
   type StandardMaterialProps, type Vec2, type Vec3 } from "nsh-bevy";
 import { Action, Choices } from "./ui";
+import { softbox, weave, weaveGlow, weaveNormal, weaveOrm } from "./assets";
 
 const tau = 2 * Math.PI;
 function unit([x, y, z]: Vec3): Vec3 {
@@ -44,8 +45,8 @@ function surface(knot: boolean) {
 }
 
 const finishes: StandardMaterialProps[] = [
-  { color: "#F2F4FF", map: "weave.png", normalMap: "weave-normal.png",
-    metallicRoughnessMap: "weave-orm.png", metalness: 0.48, roughness: 0.82, clearcoat: 0.26,
+  { color: "#F2F4FF", map: weave, normalMap: weaveNormal,
+    metallicRoughnessMap: weaveOrm, metalness: 0.48, roughness: 0.82, clearcoat: 0.26,
     clearcoatRoughness: 0.18 },
   { color: "#EE782D", metalness: 0.94, roughness: 0.21, clearcoat: 0.5, clearcoatRoughness: 0.16 },
   { color: "#235BC0", roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.13, reflectance: 0.65 },
@@ -73,11 +74,11 @@ export function Workshop(props: { close: () => void }) {
           <DirectionalLight position={[-3, 6, 4]} illuminance={2400} />
           <OrbitControls minDistance={3} maxDistance={20} />
           <If when={sky() !== 0}>
-            <EnvironmentMap src="softbox.hdr" intensity={680} brightness={sky() === 2 ? 3200 : 0} />
+            <EnvironmentMap src={softbox} intensity={680} brightness={sky() === 2 ? 3200 : 0} />
           </If>
           <Mesh id="sculpture" positions={mesh().positions} indices={mesh().indices}
             normals={mesh().normals} uvs={mesh().uvs} rotation={[0.25, -0.23, -0.14]}
-            material={{ ...finishes[finish()], emissiveMap: glow() ? "weave-glow.png" : undefined,
+            material={{ ...finishes[finish()], emissiveMap: glow() ? weaveGlow : undefined,
               emissiveIntensity: 2, repeat: [shape() ? 5 : 10, 1] }} onClick={() => hit.set("已选曲面")} />
           <If when={line()}>
             <Line id="path" points={path} closed width={0.026}

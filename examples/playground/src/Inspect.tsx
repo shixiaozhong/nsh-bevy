@@ -2,6 +2,7 @@ import { signal, Text, View } from "nsh";
 import { Camera3D, Canvas3D, DirectionalLight, GLTFModel, ModelNode, OrbitControls, type Vec3 } from "nsh-bevy";
 import { Action, Choices } from "./ui";
 import { labels } from "./Viewer";
+import { pump } from "./assets";
 
 const offsets: Record<string, Vec3> = {
   Base:[0,-0.55,0], Pump:[-0.5,0,0], Inlet:[-1.1,0,0], Outlet:[-0.5,0.65,0],
@@ -18,7 +19,7 @@ export function Inspect() {
       <Camera3D position={[-3,3.1,9.4]} />
       <OrbitControls />
       <DirectionalLight position={[-3,6,5]} illuminance={4200} />
-      <GLTFModel src="pump.glb" onLoad={() => status.set("装配就绪")} onClick={e => {
+      <GLTFModel src={pump} onLoad={() => status.set("装配就绪")} onClick={e => {
         if (e.nodeName && parts.includes(e.nodeName)) selected.set(e.nodeName);
       }}>
         <ModelNode name="PumpSet" clip={mode()===1 ? {normal:normals[axis()],offset:depth()} : undefined} />

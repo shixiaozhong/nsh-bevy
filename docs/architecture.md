@@ -95,7 +95,7 @@ Group、Box、Sphere、Mesh、Line、Instances、GLTFModel 的 position 默认�
 
 - 鼠标拖动和滚轮通过独立的 orbit 属性发送视角增量，Rust 根据初始相机与目标的距离计算观察变换。俯仰角限制在 ±1.56 弧度。相机操作不重建场景或重复发送节点列表。
 - 模型的 src 和 scene 不变时复用 glTF 句柄和实例，更新外层变换即可。Bevy 使用工作目录下的 assets，禁用文件内相机、灯光，依赖加载完成后挂载 WorldAssetRoot。加载期间保持帧调度，直到 WorldInstance 就绪并补绘完毕，再通知 onRendered。count 统计 Box、Sphere 和 GLTFModel 各一个，并加上批量成员数，组与 glTF 内部网格不计入。
-- 仅加载受信任的本地资源，文件名使用 / 分隔。路径检查拒绝绝对路径、父目录和片段标识。异步文件错误发生在新场景应用之后，已切换的节点不会回滚。可切换为有效 src 或卸载失败节点来恢复。应用打包时应另外部署这些文件。
+- 仅加载受信任的本地或随应用打包的 `asset:/` 资源，文件名使用 / 分隔。路径检查拒绝绝对路径、父目录和片段标识。桌面端默认从工作目录 `assets/` 读取，Web 端通过 Bevy `HttpWasmAssetReader` 从 `/assets/` 拉取（建议用 NSH `?url` 静态导入以确保随应用提供）。异步文件错误发生在新场景应用之后，已切换的节点不会回滚。可切换为有效 src 或卸载失败节点来恢复。
 
 ## 兼容性
 

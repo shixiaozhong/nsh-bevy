@@ -10,6 +10,7 @@ import { Lab } from "./src/Lab";
 import { Lighting } from "./src/Lighting";
 import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
+import { aster } from "./src/assets";
 
 const models = ["魔方", "星轨", "峰阵", "飞船", "设备"];
 const rates = [0.28, 0.62, 1.35];
@@ -82,7 +83,7 @@ function Playground(props: { open: (name: string) => void }) {
             <If when={model() === 2}><Peaks colors={palettes[palette()]} /></If>
             <If when={model() === 3}>
               <Group rotation={[0, 0.38, 0]} position={[0, 0.18, 0]}>
-                <GLTFModel src="aster.glb" scale={1.22} />
+                <GLTFModel src={aster} scale={1.22} />
                 <Sphere position={[0, -1.92, 0]} scale={[1, 1.6, 1]} radius={0.16} color={palettes[palette()][2]} />
                 <Sphere position={[0, -2.35, 0]} radius={0.10} color={palettes[palette()][3]} />
               </Group>

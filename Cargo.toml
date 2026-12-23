@@ -25,9 +25,17 @@ meshtext = "=0.3.2"
 # Use mesh queries without installing Bevy's window-driven pointer plugins.
 bevy_picking = { version = "=0.20.1", default-features = false, features = ["mesh_picking"] }
 # Background work only. NSH must finish rendering before presenting the frame.
+log = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy_tasks = { version = "=0.20.1", features = ["multi_threaded"] }
 pollster = "0.4"
-log = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["web", "webgpu"] }
+bevy_tasks = { version = "=0.20.1", default-features = false, features = ["async_executor"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
 
 [workspace]
 

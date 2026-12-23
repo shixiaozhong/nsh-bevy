@@ -4,6 +4,7 @@ import {
   ModelNode, OrbitControls, type ModelNodeInfo,
 } from "nsh-bevy";
 import { Action, NodeRow } from "./ui";
+import { pump } from "./assets";
 
 export const labels: Record<string, string> = {
   PumpSet: "离心泵组", Base: "底座", Pump: "泵壳", Inlet: "进口法兰",
@@ -70,7 +71,7 @@ export function Viewer(props: { close: () => void }) {
             <Camera3D position={[-4.3, 3.4, 7.6]} />
             <DirectionalLight position={[-3, 6, 5]} illuminance={3900} />
             <OrbitControls minDistance={0.25} maxDistance={35} />
-            <GLTFModel id="pump" src="pump.glb"
+            <GLTFModel id="pump" src={pump}
               onLoad={(info) => { nodes.set(info.nodes); camera.fit(); }}
               onError={(message) => fault.set(message)}
               onClick={(e) => selected.set(e.nodeName ?? "")}

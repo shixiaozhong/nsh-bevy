@@ -8,7 +8,7 @@ test("mesh geometry, PBR, HDR and line controls", async () => {
     console.log(name, app.texts().slice(0, 3).join(" / "));
   };
   const waitStatus = (detail: string, timeout?: number) => app.waitUntil(
-    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl) · /.test(t) && t.endsWith(" · " + detail)),
+    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl|BrowserWebGpu) · /.test(t) && t.endsWith(" · " + detail)),
     timeout ? { timeout } : undefined,
   );
   await app.press("材质工坊");

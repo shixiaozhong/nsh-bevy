@@ -5,9 +5,10 @@
 | 环境 | 本地覆盖 |
 | --- | --- |
 | Windows 11 x64，系统构建 26300，AMD Radeon(TM) Graphics，DX12 | NSH Windows 无界面宿主，实际设备渲染及采样。800 × 600 逻辑点的接入样例得到 1000 × 750 像素截图 |
+| macOS (Apple Silicon / Metal) 与 Chrome WebGPU (`wasm32`) | NSH macOS 无界面宿主与 Web 无头浏览器，全部 18 组 Playground 用例、设备恢复测试及截图抽检 |
 | NSH CLI 0.11.0，nsh-core / nsh-gpu 0.11.0 | 项目本地路径和解压后的本地路径，单画布、同窗双画布、显式重建 |
-| Rust MSVC 1.100.0，Cargo 1.100.0，Bevy 0.20.1 | 组件锁文件、宿主编译、Clippy、设备切换测试、图形特性 |
-| 其他 NSH / Bevy 版本、GPU 厂商、非 Windows、Web、多窗口 | 暂无兼容性结论。真实驱动崩溃后的恢复仍依赖宿主 |
+| Rust 1.100.x，Bevy 0.20.1 | 组件锁文件、原生与 `wasm32` 编译、Clippy、设备切换测试、图形特性 |
+| 其他 NSH / Bevy 版本、Linux、移动端、多窗口 | 暂无兼容性结论。真实驱动崩溃后的恢复仍依赖宿主 |
 
 ## 一键回归
 

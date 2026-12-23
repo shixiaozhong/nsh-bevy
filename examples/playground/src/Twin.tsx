@@ -2,6 +2,7 @@ import { cleanup, signal, Text, View } from "nsh";
 import { AngleMeasure, Camera3D, Canvas3D, createCameraController, DirectionalLight, DistanceMeasure,
   GLTFModel, Html3D, Label3D, Marker3D, ModelNode, OrbitControls } from "nsh-bevy";
 import { Action, Choices } from "./ui";
+import { pump } from "./assets";
 
 export function Twin() {
   const camera = createCameraController();
@@ -18,7 +19,7 @@ export function Twin() {
         <Camera3D position={[-3,3.4,8.2]} />
         <DirectionalLight position={[-3,6,5]} illuminance={3900} />
         <OrbitControls />
-        <GLTFModel id="pump" src="pump.glb" onLoad={() => status.set("泵组已连接")} onClick={e => {
+        <GLTFModel id="pump" src={pump} onLoad={() => status.set("泵组已连接")} onClick={e => {
           if (e.nodeName === "Motor") focus();
         }}>
           <ModelNode name="Motor" highlighted={alarm()} />

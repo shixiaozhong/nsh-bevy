@@ -7,7 +7,7 @@ test("画质", async () => {
     console.log(name, app.texts().slice(6).join(" / "));
   };
   const rendered = () => app.waitUntil(
-    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl) · 2 对象$/.test(t)),
+    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl|BrowserWebGpu) · 2 对象$/.test(t)),
   );
   await app.press("应用实验室");
   await app.press("画质");

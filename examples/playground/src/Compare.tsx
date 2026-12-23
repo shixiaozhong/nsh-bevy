@@ -3,6 +3,7 @@ import { Camera3D, Canvas3D, createCameraController, DirectionalLight,
   GLTFModel, ModelNode, OrbitControls, type RendererState } from "nsh-bevy";
 import { Action } from "./ui";
 import { labels } from "./Viewer";
+import { pump } from "./assets";
 
 function Pane(props: { side: "左" | "右" }) {
   const left = props.side === "左";
@@ -35,7 +36,7 @@ function Pane(props: { side: "左" | "右" }) {
         <Camera3D position={left ? [-4.3, 3.4, 7.6] : [3.8, 3.1, 7.5]} />
         <OrbitControls minDistance={0.5} maxDistance={30} />
         <DirectionalLight position={[-3, 6, 5]} illuminance={4100} />
-        <GLTFModel id="pump" src="pump.glb" onClick={e => selected.set(e.nodeName ?? "")}>
+        <GLTFModel id="pump" src={pump} onClick={e => selected.set(e.nodeName ?? "")}>
           <ModelNode name="Motor" position={left ? undefined : [0, 0.7, 0]}
             highlighted={selected() === "Motor"} />
           <ModelNode name="Pump" highlighted={selected() === "Pump"} />

@@ -1,6 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Box, Camera3D, Canvas3D, GLTFModel, Instances, LOD, OrbitControls, SceneBudget, type Vec3 } from "nsh-bevy";
 import { Action, Choices } from "./ui";
+import { pump } from "./assets";
 
 const locations: Vec3[] = Array.from({length:400},(_,i)=>[(i%20-9.5)*0.7,-1.55,(Math.floor(i/20)-9.5)*0.7]);
 export function Detail() {
@@ -15,7 +16,7 @@ export function Detail() {
       <SceneBudget models={1} instances={tight()?100:400} vertices={1000} />
       <Instances positions={locations} size={[0.62,0.1,0.62]} color="#35537E" />
       <LOD position={[outside()?100:0,0,0]} radius={3} distance={12} maxDistance={23}
-        near={()=><GLTFModel src="pump.glb" />}
+        near={()=><GLTFModel src={pump} />}
         far={()=><Box size={[5,1.7,1.8]} color="#32BDBB" />} />
     </Canvas3D>
     <View class="w-72 p-4 gap-4 bg-card border-l border-border">
