@@ -69,21 +69,32 @@ pub struct Connection {
 
 // wgpu-core IDs are scoped to the Instance. Two successive hosts can
 // allocate the same ID, even when the old device is still alive.
-fn same_device(a: &wgpu::Device, b: &wgpu::Device) -> bool {
-    if a != b {
-        return false;
-    }
+fn same_hal<A: wgpu::hal::Api>(a: &wgpu::Device, b: &wgpu::Device) -> Option<bool> {
     // SAFETY: only compare object identity while both HAL guards are held.
     // Neither the raw address nor a backend resource escapes this call.
     unsafe {
-        match (
-            a.as_hal::<wgpu::hal::api::Dx12>(),
-            b.as_hal::<wgpu::hal::api::Dx12>(),
-        ) {
-            (Some(a), Some(b)) => std::ptr::eq(&*a, &*b),
-            (None, None) => true,
-            _ => false,
+        match (a.as_hal::<A>(), b.as_hal::<A>()) {
+            (Some(a), Some(b)) => Some(std::ptr::eq(&*a, &*b)),
+            (None, None) => None,
+            _ => Some(false),
         }
+    }
+}
+
+pub(crate) fn same_device(a: &wgpu::Device, b: &wgpu::Device) -> bool {
+    if a != b {
+        return false;
+    }
+    match a.adapter_info().backend {
+        #[cfg(target_os = "windows")]
+        wgpu::Backend::Dx12 => same_hal::<wgpu::hal::api::Dx12>(a, b).unwrap_or(true),
+        #[cfg(target_vendor = "apple")]
+        wgpu::Backend::Metal => same_hal::<wgpu::hal::api::Metal>(a, b).unwrap_or(true),
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+        wgpu::Backend::Vulkan => same_hal::<wgpu::hal::api::Vulkan>(a, b).unwrap_or(true),
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
+        wgpu::Backend::Gl => same_hal::<wgpu::hal::api::Gles>(a, b).unwrap_or(true),
+        _ => true,
     }
 }
 

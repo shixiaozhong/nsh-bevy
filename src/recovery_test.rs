@@ -11,6 +11,8 @@ const EXTENT: wgpu::Extent3d = wgpu::Extent3d {
     depth_or_array_layers: 1,
 };
 struct Host {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     texture: wgpu::Texture,
@@ -18,8 +20,12 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
+        #[cfg(target_os = "windows")]
+        let backends = wgpu::Backends::DX12;
+        #[cfg(not(target_os = "windows"))]
+        let backends = wgpu::Backends::PRIMARY;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
+            backends,
             flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
@@ -46,6 +52,8 @@ impl Host {
             view_formats: &[],
         });
         Self {
+            instance,
+            adapter,
             device,
             queue,
             texture,
@@ -126,7 +134,9 @@ fn dx12_recovery() {
     let old = Host::new();
     let canvas = |color: &str| {
         let mut scene = Scene::default();
-        scene.prepare(&GpuContext::new(&old.device, &old.queue));
+        scene.prepare(
+            &GpuContext::new(&old.device, &old.queue).with_origin(&old.adapter, &old.instance),
+        );
         let patch = json!({
             "revision":1,"base":0,"removed":[],
             "changed":[{"key":1,"node":{

@@ -25,6 +25,7 @@ use crate::picking::Request;
 #[derive(Default)]
 pub struct Scene {
     connection: Option<Connection>,
+    origin: Option<(wgpu::Device, wgpu::Adapter, wgpu::Instance)>,
     wake: Option<GpuWaker>,
     generation: u32,
     ready: bool,
@@ -70,41 +71,63 @@ pub struct Scene {
 #[derive(Resource)]
 struct Failure(String);
 
-// NSH 0.10.1 only exposes Device and Queue. Only use a separately enumerated
-// adapter for capability queries. All actual GPU work uses NSH's device.
+fn fallback_adapter(
+    device: &wgpu::Device,
+    instance: &wgpu::Instance,
+    backends: wgpu::Backends,
+    info: &wgpu::AdapterInfo,
+) -> Result<wgpu::Adapter, String> {
+    #[cfg(target_os = "windows")]
+    if info.backend == wgpu::Backend::Dx12 {
+        // SAFETY: only read adapter identity through live HAL guards. Do not
+        // destroy, mutate or retain any native object from either guard.
+        let luid = unsafe {
+            device
+                .as_hal::<wgpu::hal::api::Dx12>()
+                .ok_or("无法取得 D3D12 设备")?
+                .raw_device()
+                .GetAdapterLuid()
+        };
+        return pollster::block_on(instance.enumerate_adapters(backends))
+            .into_iter()
+            .find(|a| {
+                // SAFETY: GetDesc1 only queries the adapter while the guard is held.
+                unsafe {
+                    a.as_hal::<wgpu::hal::api::Dx12>()
+                        .and_then(|hal| hal.as_raw().GetDesc1().ok())
+                        .is_some_and(|desc| desc.AdapterLuid == luid)
+                }
+            })
+            .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name));
+    }
+    let _ = device;
+    pollster::block_on(instance.enumerate_adapters(backends))
+        .into_iter()
+        .find(|a| a.get_info() == *info)
+        .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name))
+}
+
 fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
     let info = cx.device().adapter_info();
-    if info.backend != wgpu::Backend::Dx12 {
-        return Err(format!("nsh-bevy 需要 DX12，实际后端为 {:?}", info.backend));
+    if let (Some(adapter), Some(instance)) = (cx.adapter(), cx.instance()) {
+        log::info!("NSH GPU: {} ({:?})", info.name, info.backend);
+        return Ok(RenderCreation::manual(
+            cx.device().clone().into(),
+            RenderQueue::new(cx.queue().clone()),
+            RenderAdapterInfo::new(info),
+            RenderAdapter::new(adapter.clone()),
+            RenderInstance::new(instance.clone()),
+        ));
     }
-    let backend = wgpu::Backends::DX12;
+    let backends = wgpu::Backends::from(info.backend);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: backend,
+        backends,
         flags: wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    // SAFETY: only read adapter identity through live HAL guards. Do not
-    // destroy, mutate or retain any native object from either guard.
-    let luid = unsafe {
-        cx.device()
-            .as_hal::<wgpu::hal::api::Dx12>()
-            .ok_or("无法取得 D3D12 设备")?
-            .raw_device()
-            .GetAdapterLuid()
-    };
-    let adapter = pollster::block_on(instance.enumerate_adapters(backend))
-        .into_iter()
-        .find(|a| {
-            // SAFETY: GetDesc1 only queries the adapter while the guard is held.
-            unsafe {
-                a.as_hal::<wgpu::hal::api::Dx12>()
-                    .and_then(|hal| hal.as_raw().GetDesc1().ok())
-                    .is_some_and(|desc| desc.AdapterLuid == luid)
-            }
-        })
-        .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name))?;
+    let adapter = fallback_adapter(cx.device(), &instance, backends, &info)?;
     log::info!(
-        "NSH GPU: {} ({:?}), matched DXGI LUID",
+        "NSH GPU: {} ({:?}), matched fallback adapter",
         info.name,
         info.backend
     );
@@ -263,6 +286,9 @@ impl GpuRenderer for Scene {
         // The host may deliver the first scene after prepare. Wait for its plugin
         // requirements so a plain canvas never starts a physics or particle world.
         self.wake = Some(cx.waker());
+        if let (Some(adapter), Some(instance)) = (cx.adapter(), cx.instance()) {
+            self.origin = Some((cx.device().clone(), adapter.clone(), instance.clone()));
+        }
         if self.pending.is_some() {
             self.initialize(cx);
         }
@@ -419,9 +445,20 @@ impl GpuRenderer for Scene {
                 self.fault(frame);
                 return;
             }
+            if self
+                .origin
+                .as_ref()
+                .is_some_and(|(device, _, _)| !crate::device::same_device(device, frame.device()))
+            {
+                self.origin = None;
+            }
+            let origin = self.origin.clone();
             let mut cx = GpuContext::new(frame.device(), frame.queue());
             if let Some(wake) = self.wake.clone() {
                 cx = cx.with_waker(wake);
+            }
+            if let Some((_, adapter, instance)) = &origin {
+                cx = cx.with_origin(adapter, instance);
             }
             self.initialize(&cx);
             if self.generation > 1 {

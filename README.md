@@ -4,7 +4,7 @@ Windows 上的混合型 NSH 组件库。在 TSX 中声明相机、光照和几�
 
 ## 接入现有应用
 
-需要 NSH CLI 0.10.1、Windows x64、DX12 驱动、Rust MSVC 工具链和 Visual Studio C++ Build Tools（含 Windows SDK）。库使用 Bevy 0.20.1。首次接入会编译原生宿主，纯 TSX 热更新无法向旧宿主添加原生渲染器。
+需要 NSH CLI 0.11.0、Windows x64、DX12 驱动、Rust MSVC 工具链和 Visual Studio C++ Build Tools（含 Windows SDK）。库使用 Bevy 0.20.1。首次接入会编译原生宿主，纯 TSX 热更新无法向旧宿主添加原生渲染器。
 
 在**应用目录**执行，路径指向本仓库根目录。开发期间请保留该目录。
 

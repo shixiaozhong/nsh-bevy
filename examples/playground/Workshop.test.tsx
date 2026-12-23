@@ -7,8 +7,12 @@ test("mesh geometry, PBR, HDR and line controls", async () => {
     await app.window("main").screenshot(".nsh/surface-" + name + ".png");
     console.log(name, app.texts().slice(0, 3).join(" / "));
   };
+  const waitStatus = (detail: string, timeout?: number) => app.waitUntil(
+    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl) · /.test(t) && t.endsWith(" · " + detail)),
+    timeout ? { timeout } : undefined,
+  );
   await app.press("材质工坊");
-  await app.waitUntil(() => app.texts().includes("Dx12 · 4825 顶点 · 2 对象"), {timeout: 25000});
+  await waitStatus("4825 顶点 · 2 对象", 25000);
   await shot("weave");
   await app.hover("铜金属");
   await shot("hover");
@@ -23,10 +27,10 @@ test("mesh geometry, PBR, HDR and line controls", async () => {
   await app.press("开启发光");
   await shot("glow");
   await app.press("隐藏轨迹");
-  await app.waitFor("Dx12 · 4825 顶点 · 1 对象");
+  await waitStatus("4825 顶点 · 1 对象");
   await shot("hidden");
   await app.press("圆环");
-  await app.waitFor("Dx12 · 2425 顶点 · 1 对象");
+  await waitStatus("2425 顶点 · 1 对象");
   await app.setColorScheme("dark");
   await shot("ring");
   await app.keyboard.press("Tab");

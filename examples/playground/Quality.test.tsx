@@ -6,15 +6,18 @@ test("画质", async () => {
     await app.window("main").screenshot(".nsh/studio-"+name+".png");
     console.log(name, app.texts().slice(6).join(" / "));
   };
+  const rendered = () => app.waitUntil(
+    () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl) · 2 对象$/.test(t)),
+  );
   await app.press("应用实验室");
   await app.press("画质");
-  await app.waitFor("Dx12 · 2 对象");
+  await rendered();
   await shot("original");
   await app.press("ACES"); await shot("aces");
   await app.press("开启泛光"); await shot("bloom");
   await app.press("FXAA"); await shot("fxaa");
   await app.press("开启环境光遮蔽"); await shot("ssao");
-  await app.waitFor("Dx12 · 2 对象");
+  await rendered();
   await app.press("MSAA 4×"); await app.press("关闭泛光"); await app.press("关闭");
   await app.waitFor("开启环境光遮蔽");
   await shot("restored");

@@ -7,7 +7,7 @@ test("Windows GLB lifecycle and equipment selection with three finishes", async 
     await app.window("main").screenshot(".nsh/" + name + ".png");
   };
   const ready = (count: number) => app.waitUntil(
-    () => app.texts().some((s) => s.startsWith("Dx12") && s.endsWith(" " + count + " 个实体")),
+    () => app.texts().some((s) => /^(Dx12|Metal|Vulkan|Gl)\b/.test(s) && s.endsWith(" " + count + " 个实体")),
     { timeout: 15000 },
   );
   if (app.count("暂停旋转")) await app.press("暂停旋转");
@@ -44,11 +44,11 @@ test("Windows GLB lifecycle and equipment selection with three finishes", async 
 
 test("nearest hit, world coordinates, propagation and invisible material", async () => {
   const app = await open("./fixtures/Picking.tsx", { width: 680, height: 460 });
-  await app.waitFor("Dx12/front");
+  await app.waitUntil(() => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl)\/front$/.test(t)));
   await app.press("pick");
   await app.waitFor("front/front/1.5/4.5");
   await app.press("隐藏前景");
-  await app.waitFor("Dx12/back");
+  await app.waitUntil(() => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl)\/back$/.test(t)));
   await app.press("pick");
   await app.waitFor("back/group");
   await app.press("pick", { position: { x: 12, y: 12 } });

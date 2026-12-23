@@ -87,7 +87,7 @@ Group、Box、Sphere、Mesh、Line、Instances、GLTFModel 的 position 默认�
 
 1. TSX 组件通过 NSH Context 注册惰性读取函数，卸载时注销。每个模型在挂载期间拥有稳定的数字 ID。按依赖缓存每个节点的读取结果。首帧使用完整节点列表，后续使用已确认的基线发送增量。速度和重置计数单独绑定。
 2. Rust 合并补丁，在修改 ECS 之前验证整个候选场景。Graph 按 ID 对比，复用实体、网格和材质句柄，更新变化的属性并销毁消失的节点。方块和球体共用两份单位网格，模型大小由 Transform 控制。
-3. `GpuRenderer::prepare` 接收 NSH 的 Device 与 Queue。额外创建一个 Instance 仅用于枚举，使用 D3D12 Device 的 LUID 和 DXGI 适配器描述匹配。名称、PCI 地址和驱动版本在同一台机器上也可能重复。HAL 的两个 unsafe 代码块只查询标识，借用不超出保护对象的生命周期。
+3. `GpuRenderer::prepare` 优先直接使用 NSH 0.11.0 提供的 `Device`、`Queue`、`Adapter` 与 `Instance`，并按当前设备缓存供重建时复用。仅在宿主或离线测试未提供 `Adapter`/`Instance` 时，回退到独立枚举 `Instance` 匹配适配器（Windows DX12 通过 D3D12 LUID 与 DXGI 描述匹配；HAL unsafe 代码块只查询标识，借用不超出保护对象的生命周期）。
 4. 手动初始化 Bevy，禁用独立窗口和流水线渲染。保留 SubApps，由 NSH 的渲染线程驱动。NSH 等待当帧提交完成，因此在初始化 Bevy 全局任务池时将帧内计算池限制为一个工作线程，以减少调度开销。I/O 和异步计算池沿用默认配置。每帧重新绑定 NSH 提供的真实 TextureView 和格式，再调用 update。整个过程无需从 JS 逐帧同步矩阵，也不由扩展读回像素。NSH 的平台合成仍可能回退到读回路径。
 5. 旋转使用 NSH 帧时间，单帧增量上限 100 毫秒。静止画布在初始化时最多连续绘制 4 帧，给相机、网格和 PBR 管线准备时间。后续场景变化或尺寸改变时补绘 1 帧。补帧期间收到的变化会合并到当前批次，批次结束时发出 rendered 事件。当对象计数下降时额外保留至少 5 帧处理资产回收。按需模式下速度为 0、没有播放、加载或采样任务且补帧结束后停止连续请求帧。这个帧数是针对当前版本验证的经验值，升级 Bevy 后应重新检查静止首帧截图。
 
@@ -99,9 +99,9 @@ Group、Box、Sphere、Mesh、Line、Instances、GLTFModel 的 position 默认�
 
 ## 兼容性
 
-项目使用 NSH 0.10.1、Bevy 0.20.1 和共享的 wgpu 30。不要单独升级到依赖 wgpu 31 的 Bevy 开发分支。升级后分别检查原生 crate 和 NSH 生成的 Windows 宿主依赖树。
+项目使用 NSH 0.11.0、Bevy 0.20.1 和共享的 wgpu 30。不要单独升级到依赖 wgpu 31 的 Bevy 开发分支。升级后分别检查原生 crate 和 NSH 生成的宿主依赖树。
 
-NSH 暂未提供原始 Adapter 与 Instance，相关上游提案见 [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)。在上游提供后，优先替换 renderer.rs 中的 DX12 匹配逻辑。当前版本的共享设备回调约束见下文。
+NSH 0.11.0 已通过 `GpuContext::adapter()` 与 `GpuContext::instance()` 提供原始 Adapter 与 Instance（见 [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)），`renderer.rs` 已优先直接使用它们，仅在未提供来源时回退到枚举匹配。当前版本的共享设备回调约束见下文。
 
 ## 第八阶段 · 增量更新、拾取与资源释放
 
@@ -118,7 +118,7 @@ Bevy 的 RenderPlugin 在 finish 中安装设备级回调，后初始化的画�
 
 wgpu 的设备编号可能在不同 Instance 中重复。这里在 HAL 守卫有效期内比较 DX12 设备对象的身份，避免把替换设备误判成旧设备。发现设备更换时释放旧的世界和计时资源，重新初始化渲染器并重放已验证的场景快照。坐标数组保留在 CPU 侧，不需再经 TSX 传输。
 
-NSH 0.10.1 管理设备和窗口呈现。wgpu 的回调设置会覆盖原处理器，当前 API 没有读取并串联宿主先前回调的能力。其他库后续设置同类回调也可能改变通知行为。若宿主在丢失设备后停止提供帧，组件无法保证送达回调，也不能自行替换宿主设备。离屏测试覆盖逻辑设备销毁及宿主交付新设备，不覆盖系统级显卡重置。
+NSH 0.11.0 管理设备和窗口呈现。wgpu 的回调设置会覆盖原处理器，当前 API 没有读取并串联宿主先前回调的能力。其他库后续设置同类回调也可能改变通知行为。若宿主在丢失设备后停止提供帧，组件无法保证送达回调，也不能自行替换宿主设备。离屏测试覆盖逻辑设备销毁及宿主交付新设备，不覆盖系统级显卡重置。
 
 ## 第十阶段 · 几何体与资源同步
 
