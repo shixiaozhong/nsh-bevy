@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux graphics dev dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libx11-dev libxkbcommon-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - name: Clippy (no default features)
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+
+      - name: Clippy (default features)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test feature matrix
+        run: |
+          cargo test --locked --no-default-features
+          cargo test --locked --no-default-features --features physics
+          cargo test --locked --no-default-features --features particles
+          cargo test --locked --no-default-features --features text3d
+          cargo test --locked
+
+      - name: Check wasm32 target
+        if: runner.os == 'Linux'
+        run: |
+          cargo check --locked --target wasm32-unknown-unknown --no-default-features
+          cargo check --locked --target wasm32-unknown-unknown

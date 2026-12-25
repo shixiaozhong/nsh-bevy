@@ -90,7 +90,7 @@ ROOT="$(cd "$DESTINATION" && pwd)"
 ZIP="$ROOT/nsh-bevy.zip"
 
 git -C "$SCRIPT_DIR" archive --format=zip --prefix=nsh-bevy/ --output="$ZIP" "$REVISION" -- \
-  Cargo.toml Cargo.lock nsh.json src
+  Cargo.toml Cargo.lock LICENSE nsh.json src
 
 if command -v shasum >/dev/null 2>&1; then
   HASH="$(shasum -a 256 "$ZIP" | awk '{print toupper($1)}')"

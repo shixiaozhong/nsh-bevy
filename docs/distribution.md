@@ -12,13 +12,20 @@
 
 ## 一键回归
 
-在仓库根目录使用 PowerShell 7 和已配置的 MSVC、Windows SDK、NSH 及 Rust 工具链。
+Windows（PowerShell 7，需配置 MSVC、Windows SDK、NSH 及 Rust 工具链）：
 
 ```powershell
 .\dev.ps1 verify
 ```
 
-先执行 nsh check，查找 PATH 上的 tsc 或 NSH 自带的 TypeScript，执行公开接口正反例、格式检查和 Clippy。随后运行 Rust 单元测试、单独的 DX12 设备恢复测试、Playground 的 Windows 用例和画布像素采样检查。失败时脚本抛出错误，原有环境变量会还原。测试图片位于 examples/playground/.nsh。不同显卡的像素不作跨设备比较。重复性能采样另用 `.\dev.ps1 bench`。
+macOS / POSIX Shell（自动识别目标，或通过 `--target web` 切换 WebGPU）：
+
+```bash
+./dev.sh verify
+./dev.sh verify --target web --skip-screenshots
+```
+
+先执行 nsh check，查找 PATH 上的 tsc 或 NSH 自带的 TypeScript，执行公开接口正反例、格式检查和 Clippy。随后运行 Rust 单元测试、Windows 下的 DX12 设备恢复测试、Playground 的 UI 回归用例和画布像素采样检查（Windows 使用 `verify-*.ps1`，macOS / POSIX 使用 `examples/playground/scripts/verify-screenshots.py`）。失败时脚本抛出错误，原有环境变量会还原。测试图片位于 examples/playground/.nsh。不同显卡的像素不作跨设备比较。重复性能采样另用 `.\dev.ps1 bench` 或 `./dev.sh bench`。
 
 ## 生成本地组件包
 
@@ -38,7 +45,7 @@ macOS / POSIX Shell：
 
 脚本只归档 Git 的当前提交。工作区与暂存区改动不会进入包。默认输出到 target 下的全新目录，可通过 `-Destination` / `--destination` 指定新目录，若目录已存在则拒绝写入。每次输出包含以下文件。
 
-- nsh-bevy.zip 只含 Cargo.toml、Cargo.lock、nsh.json 和 src。项目的资产、构建缓存和独立接入工程不随包分发。
+- nsh-bevy.zip 只含 Cargo.toml、Cargo.lock、LICENSE、nsh.json 和 src。项目的资产、构建缓存和独立接入工程不随包分发。
 - manifest.json 记录源码提交及压缩包的 SHA256，便于传输后用 `Get-FileHash` 或 `shasum -a 256` 复核。哈希用于校验文件一致性。
 - nsh-bevy 为已解压的组件根目录。指定 `-SmokeTest` / `--smoke-test` 后，旁边另建一个 consumer 测试目录。脚本在这里运行 `nsh add`、`nsh check` 和对应平台的无界面消费端测试（Windows / macOS / Web），覆盖历史记录、非法文档、三维渲染、标注和拾取。它不修改现有应用。
 

@@ -16,7 +16,7 @@ if (!$Destination) {
 if (Test-Path -LiteralPath $Destination) { throw "Choose a new directory. Output exists: $Destination" }
 $root = (New-Item -ItemType Directory -Path $Destination).FullName
 $zip = Join-Path $root "nsh-bevy.zip"
-git -C $PSScriptRoot archive --format=zip --prefix=nsh-bevy/ "--output=$zip" $revision -- Cargo.toml Cargo.lock nsh.json src
+git -C $PSScriptRoot archive --format=zip --prefix=nsh-bevy/ "--output=$zip" $revision -- Cargo.toml Cargo.lock LICENSE nsh.json src
 if ($LASTEXITCODE) { throw "Module archive failed." }
 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
 @{commit=$revision; sha256=$hash; archive="nsh-bevy.zip"} | ConvertTo-Json |

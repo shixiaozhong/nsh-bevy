@@ -29,15 +29,15 @@ export function Scene() {
 }
 ```
 
-执行 `nsh check` 和 `nsh run --target windows`。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
+执行 `nsh check` 和 `nsh run --target windows`（macOS 使用 `--target macos`，WebGPU 使用 `--target web`）。无需复制 TSX、修改宿主 Rust 代码或单独添加 `nsh-bevy-native`。如果之前手工接入过旧 Demo，请先移除旧原生依赖和复制的桥接文件，将业务导入改到 `nsh-bevy`，避免重复注册。
 
 ## 应用实验室
 
-运行 `.\dev.ps1 run`，进入“应用实验室”，选择数字孪生、变换编辑、装配检查、画质、场景调度、存档、运行时、扩展或模拟。示例和使用限制见[应用实验室指南](docs/studio.md)。
+运行 `.\dev.ps1 run`（Windows）或 `./dev.sh run`（macOS / POSIX），进入“应用实验室”，选择数字孪生、变换编辑、装配检查、画质、场景调度、存档、运行时、扩展或模拟。示例和使用限制见[应用实验室指南](docs/studio.md)。
 
 ## 验证与本地分发
 
-`.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，Windows 可运行 `.\distribute.ps1 -SmokeTest`（支持 `-Target windows|web`），macOS / POSIX 环境可运行 `./distribute.sh --smoke-test`（支持 `--target macos|web`），均从本地 HEAD 导出并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
+Windows 可运行 `.\dev.ps1 verify`，macOS / POSIX 环境可运行 `./dev.sh verify`，串行执行类型、格式、Clippy、Rust、设备恢复（Windows）、Playground UI 与画布截图检查。需要制作本地 nshm 源码包时，Windows 可运行 `.\distribute.ps1 -SmokeTest`（支持 `-Target windows|web`），macOS / POSIX 环境可运行 `./distribute.sh --smoke-test`（支持 `--target macos|web`），均从本地 HEAD 导出并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
 ## 第十五阶段 · 组件生态
 
@@ -240,16 +240,16 @@ export function Flight() {
 - `Group` 可嵌套。`Group`、`Box`、`Sphere`、`GLTFModel` 共用 `TransformProps`。XYZ 欧拉角使用弧度，缩放可传统一数值或三元组。几何体先应用 size 或直径，再应用局部缩放。
 - 添加一份 `OrbitControls` 后，左键拖动环绕，右键或 Shift + 左键平移，滚轮缩放。`enabled={false}` 暂停输入。改变 `Canvas3D.reset` 可同时重置相机和场景旋转。
 - `GLTFModel` 使用相对路径，支持 `.glb` 和 `.gltf`。外部 .bin 和贴图需保留相对目录。省略 `scene` 时使用文件默认场景，没有默认场景时使用首个场景。显式索引从 0 开始。相机、灯光由画布控制。模型加载失败会触发 `onFault`。
-- 文件由 Bevy 从磁盘异步读取。发布应用时须自行分发资源目录并确认工作目录。本版本未提供远程下载或 NSH 资源包内文件读取。
+- 文件支持从桌面应用 `assets/` 目录读取或通过 NSH `?url` 静态导入的 `asset:/` URI（适配桌面与 WebGPU），不提供任意远程 HTTP 下载。
 
 ## 示例和测试
 
-`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵和飞船。切换到“设备”可悬停提亮、点击选中整组零件，切换哑光、金属和半透明外壳，或点击背景清空选择。在仓库根目录使用 PowerShell 7 运行以下命令。
+`examples/playground` 是完整的场景实验室，通过相对路径 `../..` 引用本库。它包含魔方、星轨、峰阵和飞船。切换到“设备”可悬停提亮、点击选中整组零件，切换哑光、金属和半透明外壳，或点击背景清空选择。在仓库根目录运行以下命令（Windows 使用 `.\dev.ps1`，macOS / POSIX 使用 `./dev.sh`）。
 
-```powershell
-.\dev.ps1 check
-.\dev.ps1 test
-.\dev.ps1 run
+```bash
+./dev.sh check
+./dev.sh test
+./dev.sh run
 ```
 
 脚本只在运行期间设置项目内的 Cargo 构建缓存和调试符号选项。也可以进入 `examples/playground` 使用 NSH CLI。Rust 单元测试可在根目录运行 `cargo test --locked`。
