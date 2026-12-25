@@ -9,10 +9,13 @@ Requires NSH CLI `0.11.0`, Rust toolchain, and Bevy `0.20.1` (locked in `Cargo.l
 - **macOS (Metal)**: Xcode Command Line Tools
 - **Web (WebGPU / `wasm32`)**: `rustup target add wasm32-unknown-unknown`, `clang`, `llvm-ar`, and `wasm-bindgen-cli` matching the resolved `wasm-bindgen` crate version
 
-Run from your **application directory**, pointing to this repository (keep the directory available during development):
+Install from your **application directory** using GitHub (resolves the latest release tag automatically), or link a local checkout during development:
 
 ```bash
-nsh add --path /path/to/nsh-bevy
+nsh add github:shixiaozhong/nsh-bevy
+# Or pin a version range / local path:
+# nsh add github:shixiaozhong/nsh-bevy@^0.1
+# nsh add --path /path/to/nsh-bevy
 ```
 
 Mount `Canvas3D` inside a sized container such as `<View class="flex-1">`:
