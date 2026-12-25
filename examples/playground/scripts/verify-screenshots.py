@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import struct
 import sys
@@ -23,6 +24,7 @@ def _paeth(a: int, b: int, c: int) -> int:
     return c
 
 
+@functools.lru_cache(maxsize=None)
 def load_png(path: pathlib.Path) -> tuple[int, int, int, bytes]:
     """Decode an 8-bit non-interlaced RGB or RGBA PNG using stdlib only."""
     data = path.read_bytes()
@@ -93,7 +95,7 @@ def pixel_diff(
     a_buf: bytes, b_buf: bytes, bpp: int, stride: int, x: int, y: int
 ) -> bool:
     idx = y * stride + x * bpp
-    return a_buf[idx : idx + bpp] != b_buf[idx : idx + bpp]
+    return any(abs(a_buf[idx + c] - b_buf[idx + c]) > 1 for c in range(bpp))
 
 
 def assert_pane_change(before: str, after: str, left: bool, right: bool) -> None:

@@ -21,7 +21,7 @@ pub fn register_plugin<P: Plugin + Default>() -> Result<(), String> {
     let mut entries = PLUGINS.lock().map_err(|e| e.to_string())?;
     let name = type_name::<P>();
     if entries.iter().any(|entry| entry.0 == name) {
-        return Err(format!("插件已注册：{name}"));
+        return Err(format!("Plugin already registered: {name}"));
     }
     entries.push((name, |app| {
         app.add_plugins(P::default());
@@ -69,7 +69,7 @@ pub(crate) fn define<P: DeserializeOwned + 'static, T: Send + Sync + 'static>(
     let mut catalog = app.world_mut().get_resource_or_init::<Catalog>();
     let key = (kind, name.to_owned());
     if name.trim().is_empty() || name.len() > 96 || catalog.entries.contains_key(&key) {
-        catalog.error = Some(format!("扩展名称无效或重复：{name}"));
+        catalog.error = Some(format!("Invalid or duplicate extension name: {name}"));
         return;
     }
     catalog.entries.insert(
@@ -195,13 +195,13 @@ impl Requests {
             #[cfg(not(feature = "physics"))]
             if matches!(call.name.as_str(), "physics" | "rigidBody") {
                 return Err(
-                    "未启用 physics 特性，请在 Cargo.toml 中开启 nsh-bevy 的 physics 特性".into(),
+                    "The physics feature is disabled; enable nsh-bevy's physics feature in Cargo.toml".into(),
                 );
             }
             #[cfg(not(feature = "particles"))]
             if call.name == "particles" {
                 return Err(
-                    "未启用 particles 特性，请在 Cargo.toml 中开启 nsh-bevy 的 particles 特性"
+                    "The particles feature is disabled; enable nsh-bevy's particles feature in Cargo.toml"
                         .into(),
                 );
             }
@@ -214,12 +214,12 @@ impl Requests {
                     .count()
                     >= limit
                 {
-                    return Err(format!("每个画布最多允许 {limit} 个 {}", call.name));
+                    return Err(format!("At most {limit} {} allowed per canvas", call.name));
                 }
             }
         }
         if self.calls.insert(slot, call).is_some() {
-            return Err("同一画布只能挂载一个后处理".into());
+            return Err("Only one PostProcess is allowed per canvas".into());
         }
         Ok(())
     }
@@ -235,15 +235,15 @@ impl Requests {
             if slot.kind() == Kind::Surface && call.name == SCREEN {
                 screens += 1;
                 if screens > 4 {
-                    return Err("每个画布最多支持 4 个渲染纹理".into());
+                    return Err("At most 4 RenderTextures are allowed per canvas".into());
                 }
             }
             let factory = catalog
                 .entries
                 .get(&(slot.kind(), call.name.clone()))
-                .ok_or_else(|| format!("未注册的场景扩展：{}", call.name))?;
-            let attach =
-                factory(&call.params).map_err(|e| format!("{} 参数无效：{e}", call.name))?;
+                .ok_or_else(|| format!("Unregistered scene extension: {}", call.name))?;
+            let attach = factory(&call.params)
+                .map_err(|e| format!("Invalid {} parameters: {e}", call.name))?;
             prepared.insert(slot, attach);
         }
         self.prepared = prepared;
@@ -386,12 +386,15 @@ pub(crate) fn register_screen(app: &mut App) {
                     .chain(&v.target)
                     .any(|n| !(n.abs() <= 10000. && n.is_finite()))
             {
-                return Err("尺寸应为 16–1024，视场角应为 0.05–3 弧度，坐标应在 ±10000 内".into());
+                return Err(
+                    "Size must be 16-1024, FOV 0.05-3 radians, and coordinates within +/-10000"
+                        .into(),
+                );
             }
             let pos = Vec3::from(v.position);
             let target = Vec3::from(v.target);
             if pos.distance_squared(target) < 1e-6 {
-                return Err("相机不能与目标重合".into());
+                return Err("Camera position cannot coincide with target".into());
             }
             let bg = Color::from(crate::material::rgb(&v.background)?);
             Ok((

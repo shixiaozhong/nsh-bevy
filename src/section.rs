@@ -17,9 +17,9 @@ impl Plane {
     pub fn equation(&self) -> Result<Vec4, String> {
         let n = Vec3::from(self.normal)
             .try_normalize()
-            .ok_or("剖面法线无效")?;
+            .ok_or("Invalid clipping plane normal")?;
         if !self.offset.is_finite() || self.offset.abs() > 10000. {
-            return Err("剖面距离无效".into());
+            return Err("Invalid clipping plane offset".into());
         }
         Ok(n.extend(-self.offset))
     }
@@ -55,10 +55,19 @@ impl Cut {
             }
             source.clone()
         } else {
-            world.get::<Mesh3d>(entity).ok_or("缺少剖切网格")?.0.clone()
+            world
+                .get::<Mesh3d>(entity)
+                .ok_or("Missing mesh to clip")?
+                .0
+                .clone()
         };
         let mut assets = world.resource_mut::<Assets<Mesh>>();
-        let cut = slice(assets.get(&original).ok_or("剖切源网格未就绪")?, plane)?;
+        let cut = slice(
+            assets
+                .get(&original)
+                .ok_or("Source mesh for clipping is not ready")?,
+            plane,
+        )?;
         let (handle, visibility) = match cut {
             Some(mesh) => (assets.add(mesh), Visibility::Inherited),
             None => (original.clone(), Visibility::Hidden),
@@ -87,10 +96,10 @@ fn slice(mesh: &Mesh, plane: Vec4) -> Result<Option<Mesh>, String> {
         || mesh.has_morph_targets()
         || mesh.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
     {
-        return Err("剖切仅支持静态三角网格".into());
+        return Err("Clipping only supports static triangle meshes".into());
     }
     let Some(Values::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
-        return Err("剖切需要三维顶点".into());
+        return Err("Clipping requires 3D vertex positions".into());
     };
     let indices: Vec<usize> = mesh
         .indices()
@@ -100,7 +109,7 @@ fn slice(mesh: &Mesh, plane: Vec4) -> Result<Option<Mesh>, String> {
         || !indices.len().is_multiple_of(3)
         || indices.iter().any(|&i| i >= points.len())
     {
-        return Err("剖切索引超限或无效".into());
+        return Err("Clipping index out of bounds or invalid".into());
     }
     let mut samples = Vec::new();
     let distance = |i: usize| plane.dot(Vec3::from(points[i]).extend(1.));
@@ -132,13 +141,13 @@ fn slice(mesh: &Mesh, plane: Vec4) -> Result<Option<Mesh>, String> {
     );
     for (attr, values) in mesh.attributes() {
         if values.len() != points.len() {
-            return Err("网格属性长度不一致".into());
+            return Err("Mesh attribute lengths do not match".into());
         }
         let out = match values {
             Values::Float32x2(a) => Values::Float32x2(interpolate(a, &samples)),
             Values::Float32x3(a) => Values::Float32x3(interpolate(a, &samples)),
             Values::Float32x4(a) => Values::Float32x4(interpolate(a, &samples)),
-            _ => return Err(format!("不支持剖切属性 {}", attr.name)),
+            _ => return Err(format!("Unsupported clipping attribute {}", attr.name)),
         };
         result.insert_attribute(*attr, out);
     }

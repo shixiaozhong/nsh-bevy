@@ -23,7 +23,7 @@ function Picking() {
       </Canvas3D>
       <Text class="text-foreground">{ready()}</Text>
       <Text class="text-foreground">{result()}</Text>
-      <Action label="隐藏前景" onPress={() => transparent.set(true)} />
+      <Action label="Hide Front" onPress={() => transparent.set(true)} />
     </View>
   );
 }

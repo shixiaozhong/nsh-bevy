@@ -61,11 +61,11 @@ export function RuntimeLab() {
       <If when={running()}><Drive report={n => degrees.set(n)} /></If>
     </Canvas3D>
     <View class="w-72 p-4 gap-3 bg-card border-l border-border">
-      <Text class="text-lg font-semibold text-card-foreground">转子试验台</Text>
-      <Text class="text-sm text-muted-foreground">{"转角  " + degrees() + "°"}</Text>
-      <Action primary label={running() ? "暂停转子" : "启动转子"} onPress={() => running.update(v => !v)} />
-      <Action label={raised() ? "降下护罩" : "升起护罩"} onPress={lift} />
-      <Action label="复位装置" onPress={reset} />
+      <Text class="text-lg font-semibold text-card-foreground">Rotor Test Rig</Text>
+      <Text class="text-sm text-muted-foreground">{"Angle  " + degrees() + "°"}</Text>
+      <Action primary label={running() ? "Pause Rotor" : "Start Rotor"} onPress={() => running.update(v => !v)} />
+      <Action label={raised() ? "Lower Guard" : "Raise Guard"} onPress={lift} />
+      <Action label="Reset Rig" onPress={reset} />
       <If when={!!fault()}><Text class="text-destructive">{fault()}</Text></If>
     </View>
   </View>;

@@ -25,7 +25,7 @@ function Tiles(props: { moved: boolean; show: boolean }) {
       updates={props.moved ? edit : undefined} material={{ unlit: true, map: props.show ? texture.src : undefined }} />
     <If when={props.show}><GLTFModel src={model.src} scale={0.38} position={[0, -1.5, 0]} /></If>
     <Text class="text-foreground">{model.error() || texture.error() ||
-      (model.state() === "ready" && texture.state() === "ready" ? "模型和纹理已就绪" : "正在预加载")}</Text>
+      (model.state() === "ready" && texture.state() === "ready" ? "Model and texture ready" : "Preloading")}</Text>
   </>;
 }
 
@@ -38,22 +38,22 @@ function Resources() {
     const [base, raised] = await Promise.all([cast(0), cast(1.45)]);
     const hit = moved() ? raised : base;
     result.set(hit?.id === "tiles" && hit.instanceIndex === 1 && hit.uv && !(moved() ? base : raised)
-      ? (moved() ? "上方命中实例 1" : "中心命中实例 1") : "查询异常");
+      ? (moved() ? "Upper hit instance 1" : "Center hit instance 1") : "Query mismatch");
   }
   return <View class="flex-1 bg-background p-4 gap-2">
     <Canvas3D camera={camera} onFault={e => result.set(e)} onRendered={f => count.set(f.count)} onStats={s => {
-      if (s.idle) stats.set("模型资源 " + s.models + " · 实例 " + s.instances + " · 传输坐标 " + s.positionsSent);
+      if (s.idle) stats.set("Models " + s.models + " · Instances " + s.instances + " · Positions " + s.positionsSent);
     }}>
       <Camera3D position={[0, 0, 6]} projection="orthographic" height={5} />
       <SceneBudget textures={1} vertices={4} />
       <Tiles moved={moved()} show={show()} />
     </Canvas3D>
-    <Text class="text-muted-foreground">{"对象 " + count() + " · " + stats()}</Text>
+    <Text class="text-muted-foreground">{"Objects " + count() + " · " + stats()}</Text>
     <Text class="text-foreground">{result()}</Text>
     <View class="flex-row gap-2">
-      <Action label={moved() ? "还原实例" : "移动实例"} onPress={() => moved.update(v => !v)} />
-      <Action label="查询位置" onPress={() => { check().catch(e => result.set(String(e))); }} />
-      <Action label={show() ? "隐藏资源" : "应用资源"} onPress={() => show.update(v => !v)} />
+      <Action label={moved() ? "Restore Instance" : "Move Instance"} onPress={() => moved.update(v => !v)} />
+      <Action label="Query Position" onPress={() => { check().catch(e => result.set(String(e))); }} />
+      <Action label={show() ? "Hide Assets" : "Apply Assets"} onPress={() => show.update(v => !v)} />
     </View>
   </View>;
 }

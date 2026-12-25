@@ -26,10 +26,12 @@ pub struct Playback {
 impl Playback {
     pub fn validate(&self) -> Result<(), String> {
         if !(0.01..=16.).contains(&self.speed) {
-            return Err("动画速度应为 0.01 到 16".into());
+            return Err("Animation speed must be between 0.01 and 16".into());
         }
         if self.fade_ms > 60000 || self.time.is_some_and(|t| !t.is_finite() || t < 0.) {
-            return Err("动画定位时间不能为负，过渡时长最多 60000 毫秒".into());
+            return Err(
+                "Animation seek time cannot be negative and fadeMs must be at most 60000".into(),
+            );
         }
         Ok(())
     }
@@ -103,9 +105,9 @@ impl Player {
             Clip::Name(name) => self.tracks.iter().position(|(n, _)| n == name),
             Clip::Index(i) => (*i < self.tracks.len()).then_some(*i),
         }
-        .ok_or_else(|| format!("找不到动画片段：{:?}", settings.clip))?;
+        .ok_or_else(|| format!("Animation clip not found: {:?}", settings.clip))?;
         if self.players.is_empty() {
-            return Err("当前场景没有动画播放器".into());
+            return Err("Current scene has no animation player".into());
         }
         if self.nodes.is_empty() {
             let (graph, nodes) =

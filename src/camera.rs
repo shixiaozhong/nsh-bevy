@@ -37,7 +37,10 @@ impl Lens {
                 .transition
                 .is_some_and(|t| !(1..=60_000).contains(&t.duration_ms))
         {
-            return Err("相机视场角、视野高度、裁剪范围或过渡时长无效".into());
+            return Err(
+                "Invalid camera FOV, orthographic height, clipping planes, or transition duration"
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -126,7 +129,7 @@ impl Focus {
                 PerspectiveProjection::default().fov,
                 p.area.width() / p.area.height(),
             ),
-            _ => Err("相机投影不可用".into()),
+            _ => Err("Camera projection is unavailable".into()),
         }
     }
 }
@@ -134,7 +137,7 @@ impl Focus {
 impl Framing {
     fn from_bounds(lo: Vec3, hi: Vec3, fov: f32, aspect: f32) -> Result<Self, String> {
         if !lo.is_finite() || !hi.is_finite() || !aspect.is_finite() || aspect <= 0. {
-            return Err("没有可聚焦的可见对象".into());
+            return Err("No visible objects to focus".into());
         }
         let half = ((fov * 0.5).tan() * aspect.min(1.)).atan();
         let distance = (hi - lo).length() * 0.55 / half.sin();

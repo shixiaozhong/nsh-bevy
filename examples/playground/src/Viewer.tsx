@@ -7,8 +7,8 @@ import { Action, NodeRow } from "./ui";
 import { pump } from "./assets";
 
 export const labels: Record<string, string> = {
-  PumpSet: "离心泵组", Base: "底座", Pump: "泵壳", Inlet: "进口法兰",
-  Outlet: "出口法兰", Coupling: "联轴器", Motor: "驱动电机", Fan: "风扇罩", Terminal: "接线盒",
+  PumpSet: "Pump Assembly", Base: "Base Frame", Pump: "Pump Casing", Inlet: "Inlet Flange",
+  Outlet: "Outlet Flange", Coupling: "Coupling", Motor: "Drive Motor", Fan: "Fan Shroud", Terminal: "Terminal Box",
 };
 const alertPaint = { color: "#FC3432", emissive: "#A10906", roughness: 0.48 };
 
@@ -21,7 +21,7 @@ export function Viewer(props: { close: () => void }) {
   const alarm = signal("");
   const lifted = signal("");
   const fault = signal("");
-  const status = signal("载入模型…");
+  const status = signal("Loading model...");
   const find = (name: string) => nodes().find(n => n.name === name);
   const label = (name: string) => labels[name] ?? name;
   function invisible(name: string): boolean {
@@ -45,23 +45,23 @@ export function Viewer(props: { close: () => void }) {
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row items-center px-4 gap-4 h-16 border-b border-border">
-        <View class="w-24"><Action label="返回场景" onPress={props.close} /></View>
-        <Text class="flex-1 text-lg font-semibold text-foreground">三维设备查看器</Text>
-        <Text class="text-sm text-muted-foreground">P-01   /   离心泵组</Text>
-        <View class="w-24"><Action label="全部还原" onPress={reset} /></View>
+        <View class="w-24"><Action label="Back to Scene" onPress={props.close} /></View>
+        <Text class="flex-1 text-lg font-semibold text-foreground">3D Device Viewer</Text>
+        <Text class="text-sm text-muted-foreground">P-01   /   Pump Assembly</Text>
+        <View class="w-24"><Action label="Reset All" onPress={reset} /></View>
       </View>
       <View class="flex-1 flex-row">
         <View class="w-48 p-3 gap-3 border-r border-border bg-card">
-          <Text class="text-sm font-semibold text-card-foreground px-2">模型结构</Text>
+          <Text class="text-sm font-semibold text-card-foreground px-2">Model Tree</Text>
           <Scroll class="flex-1">
             <Each of={nodes()}>{(node) => (
               <NodeRow label={label(node().name)} selected={selected() === node().name}
                 indent={!node().parent ? 0 : node().parent === "PumpSet" ? 1 : 2}
-                state={invisible(node().name) ? "隐藏" : alarm() === node().name ? "告警" : selected() === node().name ? "已选" : ""}
+                state={invisible(node().name) ? "Hidden" : alarm() === node().name ? "Alert" : selected() === node().name ? "Selected" : ""}
                 onPress={() => selected.set(node().name)} />
             )}</Each>
           </Scroll>
-          <Text class="text-sm text-muted-foreground px-2">{nodes().length + " 个节点"}</Text>
+          <Text class="text-sm text-muted-foreground px-2">{nodes().length + " nodes"}</Text>
         </View>
         <View class="flex-1">
           <Canvas3D testID="pump" camera={camera}
@@ -90,41 +90,41 @@ export function Viewer(props: { close: () => void }) {
             <Text class={fault() ? "flex-1 text-sm text-destructive" : "flex-1 text-sm text-muted-foreground"}>
               {fault() || status()}
             </Text>
-            <View class="w-24"><Action label="适配全部" onPress={() => camera.fit()} /></View>
-            <View class="w-24"><Action label="初始视角" onPress={() => camera.reset()} /></View>
+            <View class="w-24"><Action label="Fit All" onPress={() => camera.fit()} /></View>
+            <View class="w-24"><Action label="Default View" onPress={() => camera.reset()} /></View>
           </View>
         </View>
         <View class="w-56 p-4 gap-3 border-l border-border bg-card">
-          <Text class="text-sm font-semibold text-card-foreground">零件属性</Text>
+          <Text class="text-sm font-semibold text-card-foreground">Part Inspector</Text>
           <If when={!selected()}>
-            <Text class="text-sm text-muted-foreground">在模型或左侧列表中选择零件</Text>
+            <Text class="text-sm text-muted-foreground">Select a part in the model or tree</Text>
           </If>
           <If when={!!selected()}>
             <View class="gap-1">
               <Text class="text-xl font-semibold text-foreground">{label(selected())}</Text>
               <Text class="text-sm text-muted-foreground">{selected()}</Text>
             </View>
-            <Text class="text-sm text-foreground">{"上级   " + label(find(selected())?.parent ?? "无")}</Text>
-            <Text class="text-sm text-foreground">{"网格   " + (find(selected())?.meshCount ?? 0)}</Text>
+            <Text class="text-sm text-foreground">{"Parent   " + label(find(selected())?.parent ?? "None")}</Text>
+            <Text class="text-sm text-foreground">{"Meshes   " + (find(selected())?.meshCount ?? 0)}</Text>
             <Text class={alarm() === selected() ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-              {invisible(selected()) ? "已隐藏" : alarm() === selected() ? "模拟告警中" : "正常显示"}
+              {invisible(selected()) ? "Hidden" : alarm() === selected() ? "Alert Active" : "Visible"}
             </Text>
             <If when={!invisible(selected())}>
-              <Action primary label="聚焦零件" onPress={() => camera.focus("pump", selected())} />
-              <Action label={lifted() === selected() ? "放回零件" : "抬起零件"}
+              <Action primary label="Focus Part" onPress={() => camera.focus("pump", selected())} />
+              <Action label={lifted() === selected() ? "Lower Part" : "Lift Part"}
                 onPress={() => lifted.update(v => v === selected() ? "" : selected())} />
-              <Action label={alarm() === selected() ? "解除告警" : "模拟告警"}
+              <Action label={alarm() === selected() ? "Clear Alert" : "Simulate Alert"}
                 onPress={() => alarm.update(v => v === selected() ? "" : selected())} />
             </If>
             <If when={!invisible(selected()) || hidden().includes(selected())}>
-              <Action label={hidden().includes(selected()) ? "显示零件" : "隐藏零件"} onPress={toggle} />
+              <Action label={hidden().includes(selected()) ? "Show Part" : "Hide Part"} onPress={toggle} />
             </If>
             <If when={invisible(selected()) && !hidden().includes(selected())}>
-              <Text class="text-sm text-muted-foreground">请先显示上级节点</Text>
+              <Text class="text-sm text-muted-foreground">Show parent node first</Text>
             </If>
           </If>
           <View class="flex-1" />
-          <Text class="text-sm text-muted-foreground">拖动环绕 · 滚轮缩放</Text>
+          <Text class="text-sm text-muted-foreground">Drag to orbit · Scroll to zoom</Text>
         </View>
       </View>
     </View>

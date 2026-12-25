@@ -63,7 +63,7 @@ fn check_points(points: &[[f32; 3]]) -> Result<(), String> {
         .flatten()
         .any(|v| !v.is_finite() || v.abs() > 10000.)
     {
-        return Err("顶点坐标超出范围".into());
+        return Err("Vertex coordinates out of range".into());
     }
     Ok(())
 }
@@ -83,7 +83,7 @@ impl Input {
             } => {
                 let n = positions.len();
                 if !(3..=100_000).contains(&n) {
-                    return Err("Mesh 顶点数应为 3 到 100000".into());
+                    return Err("Mesh vertex count must be between 3 and 100000".into());
                 }
                 check_points(&positions)?;
                 let indices = indices.unwrap_or_else(|| (0..n as u32).collect());
@@ -92,19 +92,19 @@ impl Input {
                     || indices.len() > 300_000
                     || indices.iter().any(|&i| i as usize >= n)
                 {
-                    return Err("Mesh 三角形索引数量或范围无效".into());
+                    return Err("Invalid Mesh triangle index count or range".into());
                 }
                 for tri in indices.as_chunks::<3>().0 {
                     let [a, b, c] = tri.map(|i| Vec3::from(positions[i as usize]));
                     if (b - a).cross(c - a).try_normalize().is_none() {
-                        return Err("Mesh 含退化三角形".into());
+                        return Err("Mesh contains degenerate triangles".into());
                     }
                 }
                 mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
                 mesh.insert_indices(Indices::U32(indices));
                 if let Some(normals) = normals {
                     if normals.len() != n {
-                        return Err("Mesh 法线数量与顶点数不符".into());
+                        return Err("Mesh normal count does not match vertex count".into());
                     }
                     let normals = normals
                         .into_iter()
@@ -112,7 +112,7 @@ impl Input {
                             Vec3::from(v)
                                 .try_normalize()
                                 .map(|v| v.to_array())
-                                .ok_or("Mesh 法线无效")
+                                .ok_or("Invalid Mesh normal")
                         })
                         .collect::<Result<Vec<_>, _>>()?;
                     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
@@ -126,11 +126,11 @@ impl Input {
                             .flatten()
                             .any(|x| !x.is_finite() || x.abs() > 10000.)
                     {
-                        return Err("Mesh UV 数量或范围无效".into());
+                        return Err("Invalid Mesh UV count or range".into());
                     }
                     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
                     mesh.generate_tangents()
-                        .map_err(|e| format!("Mesh 切线生成失败：{e}"))?;
+                        .map_err(|e| format!("Failed to generate Mesh tangents: {e}"))?;
                 }
                 n
             }
@@ -143,7 +143,7 @@ impl Input {
                 {
                     let _ = (text, height, depth);
                     return Err(
-                        "未启用 text3d 特性，请在 Cargo.toml 中开启 nsh-bevy 的 text3d 特性或改用 Label3D"
+                        "The text3d feature is disabled; enable nsh-bevy's text3d feature in Cargo.toml or use Label3D"
                             .into(),
                     );
                 }
@@ -155,7 +155,7 @@ impl Input {
                         || !(0.001..=100.).contains(&depth)
                     {
                         return Err(
-                            "Text3D 需要 1 到 64 个字符，高度与厚度应在 0.001 到 100 之间".into(),
+                            "Text3D requires 1 to 64 characters, with height and depth between 0.001 and 100".into(),
                         );
                     }
                     use meshtext::{MeshGenerator, MeshText, TextSection};
@@ -163,21 +163,21 @@ impl Input {
                     for ch in text.chars() {
                         if ch.is_control() || generator.font().glyph_index(ch).is_none() {
                             return Err(format!(
-                                "Text3D 内置字体不含字符 {ch:?}，多语言标注请使用 Label3D"
+                                "Built-in Text3D font does not contain glyph {ch:?}; use Label3D for multilingual labels"
                             ));
                         }
                     }
                     let section: MeshText = generator
                         .generate_section(&text, false, None)
-                        .map_err(|e| format!("Text3D 网格生成失败：{e}"))?;
+                        .map_err(|e| format!("Failed to generate Text3D mesh: {e}"))?;
                     if section.vertices.len() > 300_000 || section.vertices.is_empty() {
-                        return Err("Text3D 单个网格最多 100000 个顶点".into());
+                        return Err("Text3D mesh supports at most 100000 vertices".into());
                     }
                     let min = Vec3::from(section.bbox.min.to_array());
                     let max = Vec3::from(section.bbox.max.to_array());
                     let span = max - min;
                     if span.y <= 0. || span.z <= 0. {
-                        return Err("Text3D 字形无效".into());
+                        return Err("Invalid Text3D glyph geometry".into());
                     }
                     let scale = Vec3::new(height / span.y, height / span.y, depth / span.z);
                     let points: Vec<[f32; 3]> = section
@@ -201,7 +201,7 @@ impl Input {
                 let n = points.len();
                 if n < if closed { 3 } else { 2 } || n > 8192 || !(0.0001..=1000.).contains(&width)
                 {
-                    return Err("Line 点数或宽度超出范围".into());
+                    return Err("Line point count or width out of range".into());
                 }
                 check_points(&points)?;
                 tube(&mut mesh, points, width * 0.5, closed)?;
@@ -227,7 +227,7 @@ fn tube(mesh: &mut Mesh, input: Vec<[f32; 3]>, radius: f32, closed: bool) -> Res
         .map(|i| {
             (points[(i + 1) % n] - points[i])
                 .try_normalize()
-                .ok_or("Line 相邻点不能重合")
+                .ok_or("Adjacent Line points cannot coincide")
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut vertices = Vec::new();
@@ -243,7 +243,7 @@ fn tube(mesh: &mut Mesh, input: Vec<[f32; 3]>, radius: f32, closed: bool) -> Res
         } else {
             (dirs[(i + n - 1) % n] + dirs[i])
                 .try_normalize()
-                .ok_or("Line 不能原路折返")?
+                .ok_or("Line cannot fold back on itself")?
         };
         axis = Quat::from_rotation_arc(previous, tangent) * axis;
         let side = tangent.cross(axis).normalize();
@@ -298,7 +298,7 @@ impl Geometry {
         self.data.as_ref().map_or(0, |d| d.positions)
     }
     pub fn validate(&self) -> Result<usize, String> {
-        let data = self.data.as_ref().ok_or("缺少几何数据")?;
+        let data = self.data.as_ref().ok_or("Missing geometry data")?;
         self.material.validate()?;
         if (self.material.textured()
             || self
@@ -307,7 +307,7 @@ impl Geometry {
                 .is_some_and(crate::extensions::Call::is_screen))
             && !data.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
         {
-            return Err("使用纹理时需要提供 Mesh UV".into());
+            return Err("Mesh UVs are required when using textures".into());
         }
         Ok(data.vertices)
     }
@@ -402,7 +402,7 @@ mod tests {
         assert!((bounds.half_extents.y - 0.5).abs() < 0.0001);
         assert!((bounds.half_extents.z - 0.1).abs() < 0.0001);
         assert!(mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL));
-        for text in ["  ", "标签", "a\nb", &"a".repeat(65)] {
+        for text in ["  ", "\u{2603}", "a\nb", &"a".repeat(65)] {
             assert!(build(text).is_err());
         }
     }

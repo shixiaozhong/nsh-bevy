@@ -12,7 +12,7 @@ import { Viewer } from "./src/Viewer";
 import { Action, Choices } from "./src/ui";
 import { aster } from "./src/assets";
 
-const models = ["魔方", "星轨", "峰阵", "飞船", "设备"];
+const models = ["Cube", "Orbit", "Peaks", "Spaceship", "Equipment"];
 const rates = [0.28, 0.62, 1.35];
 
 function App() {
@@ -41,12 +41,12 @@ function Playground(props: { open: (name: string) => void }) {
   const pose = signal(0);
   const playing = signal(!reduceMotion());
   const reset = signal(0);
-  const status = signal("正在连接 Bevy…");
+  const status = signal("Connecting to Bevy...");
   const fault = signal("");
 
   function rendered(info: FrameInfo) {
     fault.set("");
-    status.set(`${info.backend}    /    ${info.width} × ${info.height}    /    ${info.count} 个实体`);
+    status.set(`${info.backend}    /    ${info.width} × ${info.height}    /    ${info.count} entities`);
   }
 
   function defaults() {
@@ -100,44 +100,44 @@ function Playground(props: { open: (name: string) => void }) {
             {fault() || status()}
           </Text>
           <If when={model() === 4}>
-            <Text class="text-sm font-medium text-foreground">{selected() ? "已选 " + selected() : "点击设备查看选中效果"}</Text>
+            <Text class="text-sm font-medium text-foreground">{selected() ? "Selected " + selected() : "Click equipment to inspect selection"}</Text>
           </If>
         </View>
       </View>
       <View class="w-80 border-l border-border bg-card p-5 gap-4">
         <View class="flex-row items-center gap-3">
-          <Text class="flex-1 text-xl font-semibold text-card-foreground">场景控制</Text>
-          <View class="w-36"><Action label="三维设备查看器" onPress={() => props.open("viewer")} /></View>
+          <Text class="flex-1 text-xl font-semibold text-card-foreground">Scene Controls</Text>
+          <View class="w-36"><Action label="3D Device Viewer" onPress={() => props.open("viewer")} /></View>
         </View>
-        <Choices title="模型" options={models} value={model()} change={(i) => batch(() => {
+        <Choices title="Model" options={models} value={model()} change={(i) => batch(() => {
           selected.set("");
           if (i === 4) { playing.set(false); pose.set(0); }
           model.set(i);
           reset.update((n) => n + 1);
         })} />
-        <Choices title="配色" options={["冰川", "日落", "青竹"]} value={palette()} change={(i) => palette.set(i)} />
-        <Choices title="姿态" options={["原始", "倾斜", "缩小"]} value={pose()} change={(i) => pose.set(i)} />
+        <Choices title="Palette" options={["Glacier", "Sunset", "Bamboo"]} value={palette()} change={(i) => palette.set(i)} />
+        <Choices title="Pose" options={["Default", "Tilted", "Scaled"]} value={pose()} change={(i) => pose.set(i)} />
         <If when={model() === 4}>
-          <Choices title="外壳材质" options={["哑光", "金属", "半透明"]} value={finish()} change={(i) => finish.set(i)} />
+          <Choices title="Shell Material" options={["Matte", "Metal", "Translucent"]} value={finish()} change={(i) => finish.set(i)} />
         </If>
         <If when={model() !== 4}>
-          <Choices title="转速" options={["慢速", "标准", "快速"]} value={rate()} change={(i) => rate.set(i)} />
+          <Choices title="Speed" options={["Slow", "Normal", "Fast"]} value={rate()} change={(i) => rate.set(i)} />
         </If>
         <View class="flex-1" />
-        <Action label="应用实验室" onPress={() => props.open("studio")} />
+        <Action label="App Studio" onPress={() => props.open("studio")} />
         <View class="flex-row gap-2">
-          <View class="flex-1"><Action label="材质工坊" onPress={() => props.open("workshop")} /></View>
-          <View class="flex-1"><Action label="批量场景" onPress={() => props.open("field")} /></View>
-          <View class="flex-1"><Action label="灯光与动画" onPress={() => props.open("lighting")} /></View>
+          <View class="flex-1"><Action label="Material Workshop" onPress={() => props.open("workshop")} /></View>
+          <View class="flex-1"><Action label="Batched Field" onPress={() => props.open("field")} /></View>
+          <View class="flex-1"><Action label="Lighting & Animation" onPress={() => props.open("lighting")} /></View>
         </View>
         <View class="gap-2">
           <View class="flex-row gap-2">
-            <View class="flex-1"><Action primary label={playing() ? "暂停旋转" : "开始旋转"} onPress={() => playing.update((v) => !v)} /></View>
-            <View class="flex-1"><Action label="双画布对比" onPress={() => props.open("compare")} /></View>
+            <View class="flex-1"><Action primary label={playing() ? "Pause Rotation" : "Start Rotation"} onPress={() => playing.update((v) => !v)} /></View>
+            <View class="flex-1"><Action label="Dual Canvas" onPress={() => props.open("compare")} /></View>
           </View>
           <View class="flex-row gap-2">
-            <View class="flex-1"><Action label="重置场景" onPress={defaults} /></View>
-            <View class="flex-1"><Action label="性能实验室" onPress={() => props.open("lab")} /></View>
+            <View class="flex-1"><Action label="Reset Scene" onPress={defaults} /></View>
+            <View class="flex-1"><Action label="Performance Lab" onPress={() => props.open("lab")} /></View>
           </View>
         </View>
       </View>
@@ -146,7 +146,7 @@ function Playground(props: { open: (name: string) => void }) {
 }
 
 mount(() => (
-  <Window id="main" title="NSH × Bevy   /   场景实验室"
+  <Window id="main" title="NSH × Bevy   /   Scene Playground"
     defaultSize={{ width: 1040, height: 680 }} minSize={{ width: 820, height: 604 }}>
     {App}
   </Window>

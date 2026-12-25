@@ -65,7 +65,7 @@ fn edits<'de, D: serde::Deserializer<'de>>(de: D) -> Result<BTreeMap<usize, Edit
     let mut result = BTreeMap::new();
     for edit in Vec::<Edit>::deserialize(de)? {
         if result.insert(edit.index, edit).is_some() {
-            return Err(serde::de::Error::custom("Instances 更新下标重复"));
+            return Err(serde::de::Error::custom("Duplicate Instances update index"));
         }
     }
     Ok(result)
@@ -80,7 +80,9 @@ fn attributes<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Arc<Attributes>
             .flatten()
             .any(|r| !Vec3::from(*r).is_finite())
     {
-        return Err(serde::de::Error::custom("Instances 旋转或缩放无效"));
+        return Err(serde::de::Error::custom(
+            "Invalid Instances rotation or scale",
+        ));
     }
     for color in a.colors.iter().flatten() {
         crate::material::rgb(color).map_err(serde::de::Error::custom)?;
@@ -155,23 +157,23 @@ impl Batch {
             .flatten()
             .any(|n| !n.is_finite() || n.abs() > 10000.)
         {
-            return Err("Instances 坐标超出范围".into());
+            return Err("Instances positions out of range".into());
         }
         Ok(())
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if !self.size.iter().all(|n| (0.001..=1000.).contains(n)) {
-            return Err("Instances 尺寸或位置超出范围".into());
+            return Err("Instances size or position out of range".into());
         }
         if self.custom != self.data.is_some() {
-            return Err("Instances 自定义网格缺失或类型错误".into());
+            return Err("Instances custom geometry is missing or has an invalid kind".into());
         }
         if let Some(data) = &self.data
             && self.material.textured()
             && !data.mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0)
         {
-            return Err("使用纹理时需要提供 Mesh UV".into());
+            return Err("Mesh UVs are required when using textures".into());
         }
         let n = self.positions.len();
         let a = &self.attributes;
@@ -179,7 +181,9 @@ impl Batch {
             || a.scales.as_ref().is_some_and(|v| v.len() != n)
             || a.colors.as_ref().is_some_and(|v| v.len() != n)
         {
-            return Err("Instances 旋转、缩放和颜色数组长度须与坐标一致".into());
+            return Err(
+                "Instances rotations, scales, and colors must match positions length".into(),
+            );
         }
         for e in self.updates.values() {
             if e.index >= n
@@ -188,7 +192,10 @@ impl Batch {
                 || e.rotation.is_some_and(|r| !Vec3::from(r).is_finite())
                 || e.scale.is_some_and(|v| !v.valid())
             {
-                return Err(format!("Instances 更新下标或变换无效：{}", e.index));
+                return Err(format!(
+                    "Invalid Instances update index or transform: {}",
+                    e.index
+                ));
             }
             if let Some(c) = &e.color {
                 crate::material::rgb(c)?;

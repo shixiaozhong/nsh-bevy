@@ -100,11 +100,14 @@ pub fn validate(specs: &[Decoration]) -> Result<(), String> {
             Axes { size, position } => positive(size) && point(position),
         };
         if !valid {
-            return Err("灯光或辅助组件参数无效，请检查范围、目标和环境光数量".into());
+            return Err(
+                "Invalid light or helper parameters; check range, target, and ambient light count"
+                    .into(),
+            );
         }
     }
     if lights > 16 || shadow_passes > 12 || specs.len() > 32 {
-        return Err("局部光源、阴影或辅助组件超过上限".into());
+        return Err("Local lights, shadow passes, or helpers exceed canvas limits".into());
     }
     Ok(())
 }

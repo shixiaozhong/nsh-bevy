@@ -22,7 +22,7 @@ pub fn validate(items: &[Override]) -> Result<(), String> {
     let mut names = BTreeSet::new();
     for item in items {
         if item.name.is_empty() || !names.insert(&item.name) {
-            return Err("ModelNode 名称为空或重复".into());
+            return Err("ModelNode name is empty or duplicated".into());
         }
         if item
             .position
@@ -32,7 +32,7 @@ pub fn validate(items: &[Override]) -> Result<(), String> {
                 .scale
                 .is_some_and(|v| v.iter().any(|x| !(0.001..=1000.).contains(&x.abs())))
         {
-            return Err(format!("ModelNode 变换无效：{}", item.name));
+            return Err(format!("Invalid ModelNode transform: {}", item.name));
         }
         if let Some(plane) = &item.clip {
             plane.equation()?;
@@ -123,7 +123,7 @@ impl Parts {
         let names: BTreeSet<_> = self.0.iter().map(|p| p.name.as_str()).collect();
         for name in by_name.keys() {
             if !names.contains(name) {
-                return Err(format!("找不到模型节点：{name}"));
+                return Err(format!("Model node not found: {name}"));
             }
         }
         let mut styles: Vec<(Option<&Paint>, bool)> = Vec::new();
@@ -175,7 +175,7 @@ impl Parts {
                     Some(p) => p.build(),
                     None => materials
                         .get(&mesh.original)
-                        .ok_or("原始材质未就绪")?
+                        .ok_or("Original material is not ready")?
                         .clone(),
                 };
                 if plane.is_some() {
@@ -189,7 +189,9 @@ impl Parts {
                     material.metallic = 0.12;
                 }
                 if let Some(handle) = &mesh.custom {
-                    *materials.get_mut(handle).ok_or("实例材质已失效")? = material;
+                    *materials
+                        .get_mut(handle)
+                        .ok_or("Instance material is no longer valid")? = material;
                 } else {
                     let handle = materials.add(material);
                     mesh.custom = Some(handle.clone());

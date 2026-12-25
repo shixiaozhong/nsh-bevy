@@ -77,27 +77,27 @@ export function Lab(props: { close: () => void }) {
           </If>
         </Canvas3D>
         <View class="flex-row items-center gap-3 p-4">
-          <Text class="flex-1 text-sm text-foreground">{error() || (picked() < 0 ? "点击实例测量拾取耗时" : "实例 " + picked())}</Text>
-          <Text class="text-sm text-muted-foreground">{live()?.pickUs == null ? "尚未拾取" : "最近拾取  " + live()!.pickUs!.toFixed(1) + " μs"}</Text>
+          <Text class="flex-1 text-sm text-foreground">{error() || (picked() < 0 ? "Click an instance to measure pick time" : "Instance " + picked())}</Text>
+          <Text class="text-sm text-muted-foreground">{live()?.pickUs == null ? "Not picked yet" : "Last pick  " + live()!.pickUs!.toFixed(1) + " μs"}</Text>
         </View>
       </View>
       <View class="w-80 border-l border-border bg-card p-4 gap-3">
         <View class="flex-row items-center">
-          <Text class="flex-1 text-xl font-semibold text-card-foreground">性能实验室</Text>
-          <Text class="text-sm text-muted-foreground">{command() ? "采样中" : result() ? "30 帧结果" : live()?.idle ? "已休眠" : "实时监控"}</Text>
+          <Text class="flex-1 text-xl font-semibold text-card-foreground">Performance Lab</Text>
+          <Text class="text-sm text-muted-foreground">{command() ? "Sampling" : result() ? "30-frame result" : live()?.idle ? "Idle" : "Live"}</Text>
         </View>
-        <Text class="text-xs text-muted-foreground">{stats()?.adapter ?? "正在读取设备信息…"}</Text>
+        <Text class="text-xs text-muted-foreground">{stats()?.adapter ?? "Reading GPU adapter..."}</Text>
         <Scroll class="flex-1">
           <View class="gap-3">
             <View class="bg-muted rounded-lg p-3 gap-2">
-              <Metric label="渲染速率" value={!stats() || stats()?.idle ? "—" : stats()!.fps.toFixed(1) + " FPS"} />
-              <Metric label="CPU 均值 / P95" value={ms(stats()?.cpuMs) + " / " + ms(stats()?.p95Ms)} />
-              <Metric label="GPU 队列区间" value={ms(stats()?.gpuSpanMs)} />
+              <Metric label="Frame Rate" value={!stats() || stats()?.idle ? "—" : stats()!.fps.toFixed(1) + " FPS"} />
+              <Metric label="CPU Mean / P95" value={ms(stats()?.cpuMs) + " / " + ms(stats()?.p95Ms)} />
+              <Metric label="GPU Queue Span" value={ms(stats()?.gpuSpanMs)} />
             </View>
             <View class="gap-1">
               <View class="flex-row items-center">
-                <Text class="flex-1 text-xs text-muted-foreground">CPU 帧耗时 · 最近 {samples().length} 帧</Text>
-                <Text class="text-xs text-muted-foreground">峰值 {ms(samples().length ? Math.max(...samples()) : null)}</Text>
+                <Text class="flex-1 text-xs text-muted-foreground">CPU Frame Time · Last {samples().length} frames</Text>
+                <Text class="text-xs text-muted-foreground">Peak {ms(samples().length ? Math.max(...samples()) : null)}</Text>
               </View>
               <View class="flex-row items-end h-9 gap-1">
                 <Each of={samples()}>{sample => (
@@ -106,19 +106,19 @@ export function Lab(props: { close: () => void }) {
                 <If when={samples().length < 30}><View style={{ flexGrow: 30 - samples().length }} /></If>
               </View>
             </View>
-            <Metric label="实例 / 材质 / 网格" value={live() ? [live()!.instances, live()!.materials, live()!.meshes].join(" / ") : "—"} />
-            <Metric label={live()?.full ? "全量同步" : "增量同步"} value={ms(live()?.syncMs)} />
-            <Metric label="最近传输" value={live() ? live()!.changedNodes + " 节点 · " + live()!.positionsSent + " 坐标" : "—"} />
-            <Choices title="实例规模" options={["1 千", "1 万", "5 万"]} value={level()} change={changeCount} />
-            <Choices title="渲染模式" options={["按需", "持续"]} value={mode()} change={i => edit(() => mode.set(i))} />
+            <Metric label="Instances / Materials / Meshes" value={live() ? [live()!.instances, live()!.materials, live()!.meshes].join(" / ") : "—"} />
+            <Metric label={live()?.full ? "Full Sync" : "Delta Sync"} value={ms(live()?.syncMs)} />
+            <Metric label="Last Transfer" value={live() ? live()!.changedNodes + " nodes · " + live()!.positionsSent + " positions" : "—"} />
+            <Choices title="Instance Scale" options={["1K", "10K", "50K"]} value={level()} change={changeCount} />
+            <Choices title="Render Mode" options={["On Demand", "Continuous"]} value={mode()} change={i => edit(() => mode.set(i))} />
             <View class="flex-row gap-2">
-              <View class="flex-1"><Action label="切换材质" onPress={() => edit(() => orange.update(v => !v))} /></View>
-              <View class="flex-1"><Action label={level() < 0 ? "恢复实例" : "释放实例"} onPress={() => changeCount(level() < 0 ? 0 : -1)} /></View>
+              <View class="flex-1"><Action label="Swap Material" onPress={() => edit(() => orange.update(v => !v))} /></View>
+              <View class="flex-1"><Action label={level() < 0 ? "Restore Instances" : "Release Instances"} onPress={() => changeCount(level() < 0 ? 0 : -1)} /></View>
             </View>
-            <Action primary label={command() ? "停止测试" : "预热 5 帧，测试 30 帧"} onPress={measure} />
+            <Action primary label={command() ? "Stop Benchmark" : "Warmup 5, Measure 30 Frames"} onPress={measure} />
           </View>
         </Scroll>
-        <Action label="返回场景" onPress={props.close} />
+        <Action label="Back to Scene" onPress={props.close} />
       </View>
     </View>
   );

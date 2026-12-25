@@ -5,11 +5,11 @@ import { pump } from "./assets";
 
 const locations: Vec3[] = Array.from({length:400},(_,i)=>[(i%20-9.5)*0.7,-1.55,(Math.floor(i/20)-9.5)*0.7]);
 export function Detail() {
-  const step=signal(0), outside=signal(false), tight=signal(false), report=signal("正在统计…");
+  const step=signal(0), outside=signal(false), tight=signal(false), report=signal("Collecting stats...");
   const dist=[8,16,28];
   return <View class="flex-1 flex-row">
     <Canvas3D testID="detail" onFault={m=>report.set(m)} onStats={s=>{
-      if(s.idle)report.set("模型 "+s.models+" · 实例 "+s.instances);
+      if(s.idle)report.set("Models "+s.models+" · Instances "+s.instances);
     }}>
       <Camera3D position={[0,3,dist[step()]]} />
       <OrbitControls />
@@ -20,11 +20,11 @@ export function Detail() {
         far={()=><Box size={[5,1.7,1.8]} color="#32BDBB" />} />
     </Canvas3D>
     <View class="w-72 p-4 gap-4 bg-card border-l border-border">
-      <Text class="text-xl font-semibold text-card-foreground">按距离加载</Text>
-      <Choices title="观察距离" options={["近景","中景","远景"]} value={step()} change={i=>step.set(i)} />
-      <Text class="text-sm text-muted-foreground">近景加载泵组，中景使用简化外形。超出 23 米或离开视野后卸载。</Text>
-      <Action label={outside()?"移回视野":"移出视野"} onPress={()=>outside.update(v=>!v)} />
-      <Action label={tight()?"恢复预算":"限制到 100 个实例"} onPress={()=>tight.update(v=>!v)} />
+      <Text class="text-xl font-semibold text-card-foreground">Distance LOD</Text>
+      <Choices title="View Distance" options={["Near","Mid","Far"]} value={step()} change={i=>step.set(i)} />
+      <Text class="text-sm text-muted-foreground">Loads the pump up close, switches to a proxy at mid range, and unloads past 23 m or outside view.</Text>
+      <Action label={outside()?"Move Into View":"Move Outside View"} onPress={()=>outside.update(v=>!v)} />
+      <Action label={tight()?"Restore Budget":"Cap at 100 Instances"} onPress={()=>tight.update(v=>!v)} />
       <Text class="text-card-foreground">{report()}</Text>
     </View>
   </View>;

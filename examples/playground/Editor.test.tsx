@@ -1,32 +1,32 @@
 import { open, test } from "nsh/test";
-test("变换编辑", async () => {
+test("transform editor", async () => {
   const app = await open("./App.tsx", {width:1040,height:680});
   const shot = async (name: string) => {
     await app.wait(600);
     await app.window("main").screenshot(".nsh/studio-"+name+".png");
     console.log(name, app.texts().slice(6).join(" / "));
   };
-  await app.press("应用实验室");
-  await app.press("变换编辑");
+  await app.press("App Studio");
+  await app.press("Transform Editor");
   await shot("edit");
   await app.drag("axis-X",{x:65,y:0});
   await shot("drag");
-  await app.waitFor("拖动完成");
-  if (app.texts().includes("位置   0.00   0.00   0.00")) throw new Error("未移动");
-  await app.press("旋转"); await app.press("Y 轴"); await app.press("增加");
-  await app.waitFor("旋转   0.00   0.26   0.00");
-  await app.press("缩放"); await app.press("Z 轴"); await app.press("减小");
-  await app.waitFor("缩放   1.00   1.00   0.90");
-  await app.press("关闭吸附"); await app.press("还原变换");
-  await app.waitFor("位置   0.00   0.00   0.00");
-  await app.press("移动");
-  await app.press("正交");
+  await app.waitFor("Drag complete");
+  if (app.texts().includes("Position   0.00   0.00   0.00")) throw new Error("Did not move");
+  await app.press("Rotate"); await app.press("Y Axis"); await app.press("Increase");
+  await app.waitFor("Rotation   0.00   0.26   0.00");
+  await app.press("Scale"); await app.press("Z Axis"); await app.press("Decrease");
+  await app.waitFor("Scale   1.00   1.00   0.90");
+  await app.press("Disable Snap"); await app.press("Reset Transform");
+  await app.waitFor("Position   0.00   0.00   0.00");
+  await app.press("Translate");
+  await app.press("Orthographic");
   await shot("orthographic");
-  await app.press("正面");
+  await app.press("Front");
   await app.setColorScheme("dark");
   await shot("front");
   await app.drag("editor-view", {x: 90, y: -40});
-  await app.waitFor("平面移动完成");
-  if (app.texts().includes("位置   0.00   0.00   0.00")) throw new Error("平面拖动未移动零件");
+  await app.waitFor("Plane drag complete");
+  if (app.texts().includes("Position   0.00   0.00   0.00")) throw new Error("Plane drag did not move part");
   await shot("slide");
 });

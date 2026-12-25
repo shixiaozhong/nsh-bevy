@@ -7,7 +7,7 @@ const initial: TransformValue = {position:[0,0,0],rotation:[0,0,0],scale:[1,1,1]
 const modes: TransformMode[] = ["translate","rotate","scale"];
 export function Editor() {
   const value = signal(initial), mode = signal(0), snap = signal(true), axis = signal(0);
-  const dragging = signal(false), status = signal("沿彩色轴拖动手柄");
+  const dragging = signal(false), status = signal("Drag a colored axis handle");
   const view = signal(0);
   let base = initial;
   function slide({ dragDelta: [x, y, z] }: PointerEvent3D) {
@@ -17,7 +17,7 @@ export function Editor() {
   const step = () => [0.25, Math.PI/12, 0.1][mode()];
   const move = (k:number) => {
     const next = adjustTransform(value(),modes[mode()],axis() as 0|1|2,step()*k,snap()?step():0);
-    value.set(next); status.set("已调整");
+    value.set(next); status.set("Adjusted");
   };
   const row = (v:readonly number[]) => v.map(n => n.toFixed(2)).join("   ");
   return <View class="flex-1 flex-row">
@@ -27,25 +27,25 @@ export function Editor() {
         transition={reduceMotion() ? undefined : {durationMs:420}} />
       <OrbitControls enabled={!dragging()} />
       <Box id="part" size={[1.5,1,1.16]} color="#397DDE" position={value().position} rotation={value().rotation} scale={value().scale}
-        onDragStart={mode() === 0 ? () => { base = value(); status.set("平面移动中"); } : undefined}
+        onDragStart={mode() === 0 ? () => { base = value(); status.set("Plane dragging"); } : undefined}
         onDrag={mode() === 0 ? slide : undefined}
-        onDragEnd={mode() === 0 ? e => { slide(e); status.set("平面移动完成"); } : undefined} />
+        onDragEnd={mode() === 0 ? e => { slide(e); status.set("Plane drag complete"); } : undefined} />
       <TransformControls value={value()} mode={modes[mode()]} snap={snap()?step():0} size={1.55}
-        onChange={v => value.set(v)} onCommit={() => status.set("拖动完成")} onDragging={v => dragging.set(v)} />
+        onChange={v => value.set(v)} onCommit={() => status.set("Drag complete")} onDragging={v => dragging.set(v)} />
     </Canvas3D>
     <View class="w-72 p-4 gap-2 bg-card border-l border-border">
-      <Choices title="视角" options={["透视","正交","正面"]} value={view()} change={v => view.set(v)} />
-      <Choices title="变换" options={["移动","旋转","缩放"]} value={mode()} change={v => mode.set(v)} />
-      <Choices title="微调轴" options={["X 轴","Y 轴","Z 轴"]} value={axis()} change={v => axis.set(v)} />
+      <Choices title="Camera" options={["Perspective","Orthographic","Front"]} value={view()} change={v => view.set(v)} />
+      <Choices title="Transform" options={["Translate","Rotate","Scale"]} value={mode()} change={v => mode.set(v)} />
+      <Choices title="Nudge Axis" options={["X Axis","Y Axis","Z Axis"]} value={axis()} change={v => axis.set(v)} />
       <View class="flex-row gap-2">
-        <View class="flex-1"><Action label="减小" onPress={() => move(-1)} /></View>
-        <View class="flex-1"><Action label="增加" onPress={() => move(1)} /></View>
+        <View class="flex-1"><Action label="Decrease" onPress={() => move(-1)} /></View>
+        <View class="flex-1"><Action label="Increase" onPress={() => move(1)} /></View>
       </View>
-      <Action label={snap()?"关闭吸附":"开启吸附"} onPress={() => snap.update(v => !v)} />
-      <Text class="text-card-foreground">{"位置   "+row(value().position)}</Text>
-      <Text class="text-card-foreground">{"旋转   "+row(value().rotation)}</Text>
-      <Text class="text-card-foreground">{"缩放   "+row(value().scale)}</Text>
-      <Action label="还原变换" onPress={() => value.set(initial)} />
+      <Action label={snap()?"Disable Snap":"Enable Snap"} onPress={() => snap.update(v => !v)} />
+      <Text class="text-card-foreground">{"Position   "+row(value().position)}</Text>
+      <Text class="text-card-foreground">{"Rotation   "+row(value().rotation)}</Text>
+      <Text class="text-card-foreground">{"Scale   "+row(value().scale)}</Text>
+      <Action label="Reset Transform" onPress={() => value.set(initial)} />
       <Text class="text-sm text-muted-foreground">{status()}</Text>
     </View>
   </View>;

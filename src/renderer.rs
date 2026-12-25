@@ -86,7 +86,7 @@ fn fallback_adapter(
         let luid = unsafe {
             device
                 .as_hal::<wgpu::hal::api::Dx12>()
-                .ok_or("无法取得 D3D12 设备")?
+                .ok_or("Failed to acquire D3D12 device")?
                 .raw_device()
                 .GetAdapterLuid()
         };
@@ -100,13 +100,13 @@ fn fallback_adapter(
                         .is_some_and(|desc| desc.AdapterLuid == luid)
                 }
             })
-            .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name));
+            .ok_or_else(|| format!("Matching GPU adapter not found: {}", info.name));
     }
     let _ = device;
     pollster::block_on(instance.enumerate_adapters(backends))
         .into_iter()
         .find(|a| a.get_info() == *info)
-        .ok_or_else(|| format!("未找到匹配的 GPU：{}", info.name))
+        .ok_or_else(|| format!("Matching GPU adapter not found: {}", info.name))
 }
 
 fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
@@ -123,7 +123,7 @@ fn rendering(cx: &GpuContext<'_>) -> Result<RenderCreation, String> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Err("WebGPU 渲染器需要宿主提供 Adapter 与 Instance".into())
+        Err("WebGPU renderer requires host-provided Adapter and Instance".into())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -258,7 +258,7 @@ impl Scene {
         app.cleanup();
         app.insert_resource(RenderErrorHandler(|error, world, _| {
             log::error!("Bevy renderer: {error:?}");
-            world.insert_resource(Failure(format!("GPU 错误：{:?}", error.ty)));
+            world.insert_resource(Failure(format!("GPU error: {:?}", error.ty)));
             RenderErrorPolicy::StopRendering
         }));
         self.graph = Some(Graph::new(app.world_mut()));
@@ -368,7 +368,7 @@ impl GpuRenderer for Scene {
                             self.view_dirty = true;
                         }
                     }
-                    Err(e) => self.view_error = Some(format!("聚焦参数无效：{e}")),
+                    Err(e) => self.view_error = Some(format!("Invalid focus parameters: {e}")),
                 }
             }
             "orbit" => {
@@ -382,7 +382,7 @@ impl GpuRenderer for Scene {
                         }
                     }
                     Err(e) => {
-                        self.view_error = Some(format!("OrbitControls 参数无效：{e}"));
+                        self.view_error = Some(format!("Invalid OrbitControls parameters: {e}"));
                         self.view_dirty = false;
                         self.report = true;
                     }
@@ -523,7 +523,8 @@ impl Scene {
                     .max_storage_textures_per_shader_stage,
             )
         }) {
-            self.invalid = Some("当前设备不满足 SSAO 存储纹理要求".into());
+            self.invalid =
+                Some("Current GPU device does not meet SSAO storage texture requirements".into());
             self.pending = None;
             self.report = true;
         }
@@ -662,7 +663,10 @@ impl Scene {
         }
         if !self.loading && !self.view_dirty {
             if std::mem::take(&mut self.anchor_error) {
-                frame.emit("fault", "标注或 LOD 参数无效，合计最多 256 个".into());
+                frame.emit(
+                    "fault",
+                    "Invalid label or LOD parameters (at most 256 combined)".into(),
+                );
             }
             if let Some(points) = &self.anchors
                 && let Some(view) = graph.project(apps.main.world_mut(), points, frame.scale())
@@ -672,7 +676,10 @@ impl Scene {
                 self.projected = Some(view);
             }
             if std::mem::take(&mut self.ray_error) {
-                frame.emit("fault", "无效的射线请求，每批最多 128 条".into());
+                frame.emit(
+                    "fault",
+                    "Invalid raycast request (at most 128 per batch)".into(),
+                );
             }
             if !self.rays.is_empty() {
                 let results: Vec<_> = self

@@ -152,7 +152,7 @@ impl Connection {
         self.shared
             .device
             .set_device_lost_callback(move |reason, detail| {
-                let message = format!("GPU 设备已丢失（{reason:?}）{detail}");
+                let message = format!("GPU device lost ({reason:?}) {detail}");
                 log::error!("{message}");
                 signals.lost(message);
             });
@@ -166,7 +166,10 @@ impl Connection {
                     if let Some((group, view)) = current.as_ref()
                         && group.ptr_eq(&signals)
                         && let Some(view) = view.upgrade()
-                        && view.failure.set(format!("GPU 渲染失败：{e}")).is_ok()
+                        && view
+                            .failure
+                            .set(format!("GPU rendering failed: {e}"))
+                            .is_ok()
                     {
                         view.wake.wake();
                     }

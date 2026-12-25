@@ -181,7 +181,7 @@ impl Particles {
             || !(0.001..=100.).contains(&self.size)
             || !bounded(self.acceleration)
         {
-            return Err("粒子数量、速率、寿命或尺寸超出范围".into());
+            return Err("Particle count, speed, lifetime, or size out of range".into());
         }
         let c = LinearRgba::from(crate::material::rgb(&self.color)?);
         Ok((self, Vec4::new(c.red, c.green, c.blue, 1.)))
@@ -263,7 +263,7 @@ impl Plugin for Simulation {
                 .add_systems(Update, configure);
             register_component(app, "physics", |s: Physics| {
                 if !bounded(s.gravity) {
-                    return Err("无效的重力向量".into());
+                    return Err("Invalid gravity vector".into());
                 }
                 Ok(s)
             });
@@ -279,7 +279,7 @@ impl Plugin for Simulation {
                         || !(0.0..=1.).contains(&p.restitution)
                         || !(0.0..=10.).contains(&p.friction)
                     {
-                        return Err("刚体形状或运动参数无效".into());
+                        return Err("Invalid rigid body shape or motion parameters".into());
                     }
                     Ok(p)
                 },

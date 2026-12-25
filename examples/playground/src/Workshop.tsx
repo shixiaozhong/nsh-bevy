@@ -56,7 +56,7 @@ export function Workshop(props: { close: () => void }) {
   const shape = signal(0), finish = signal(0), sky = signal(1), glow = signal(false);
   const mesh = signal(surface(true));
   const line = signal(true), reset = signal(0), hit = signal("");
-  const status = signal("正在加载表面…"), fault = signal("");
+  const status = signal("Loading surface..."), fault = signal("");
   const path: Vec3[] = Array.from({ length: 128 }, (_, i) => {
     const a = tau*i/128, x = 3.04*Math.cos(a), y = 1.06*Math.sin(a);
     return [x*0.94-y*0.34, x*0.34+y*0.94, 2.65*Math.sin(a)];
@@ -68,7 +68,7 @@ export function Workshop(props: { close: () => void }) {
           onPointerMissed={() => hit.set("")}
           onRendered={f => {
             fault.set("");
-            status.set(f.backend + " · " + mesh().positions.length + " 顶点 · " + f.count + " 对象");
+            status.set(f.backend + " · " + mesh().positions.length + " vertices · " + f.count + " objects");
           }}>
           <Camera3D position={[0.4, 0.85, 8.3]} />
           <DirectionalLight position={[-3, 6, 4]} illuminance={2400} />
@@ -79,32 +79,32 @@ export function Workshop(props: { close: () => void }) {
           <Mesh id="sculpture" positions={mesh().positions} indices={mesh().indices}
             normals={mesh().normals} uvs={mesh().uvs} rotation={[0.25, -0.23, -0.14]}
             material={{ ...finishes[finish()], emissiveMap: glow() ? weaveGlow : undefined,
-              emissiveIntensity: 2, repeat: [shape() ? 5 : 10, 1] }} onClick={() => hit.set("已选曲面")} />
+              emissiveIntensity: 2, repeat: [shape() ? 5 : 10, 1] }} onClick={() => hit.set("Selected Surface")} />
           <If when={line()}>
             <Line id="path" points={path} closed width={0.026}
-              color={hit() === "已选轨迹" ? "#FFAC47" : "#6CCBFF"} onClick={() => hit.set("已选轨迹")} />
+              color={hit() === "Selected Path" ? "#FFAC47" : "#6CCBFF"} onClick={() => hit.set("Selected Path")} />
           </If>
         </Canvas3D>
         <View class="flex-row p-4 gap-3">
           <Text class={fault() ? "flex-1 text-sm text-destructive" : "flex-1 text-sm text-muted-foreground"}>{fault() || status()}</Text>
-          <Text class="text-sm text-foreground">{hit() || "点击曲面或轨迹"}</Text>
+          <Text class="text-sm text-foreground">{hit() || "Click surface or path"}</Text>
         </View>
       </View>
       <View class="w-72 p-5 gap-4 bg-card border-l border-border">
-        <Text class="text-xl font-semibold text-card-foreground">材质工坊</Text>
+        <Text class="text-xl font-semibold text-card-foreground">Material Workshop</Text>
         <Scroll class="flex-1">
           <View class="gap-4">
-            <Choices title="自定义网格" options={["三叶结", "圆环"]} value={shape()} change={i => {
+            <Choices title="Custom Mesh" options={["Trefoil Knot", "Torus"]} value={shape()} change={i => {
               shape.set(i); mesh.set(surface(i === 0)); hit.set("");
             }} />
-            <Choices title="表面材质" options={["编织", "铜金属", "蓝釉"]} value={finish()} change={i => finish.set(i)} />
-            <Choices title="环境光照" options={["关闭", "摄影棚", "全景"]} value={sky()} change={i => sky.set(i)} />
-            <Action label={glow() ? "关闭发光" : "开启发光"} onPress={() => glow.update(v => !v)} />
-            <Action label={line() ? "隐藏轨迹" : "显示轨迹"} onPress={() => { line.update(v => !v); hit.set(""); }} />
-            <Action label="复位视角" onPress={() => reset.update(n => n + 1)} />
+            <Choices title="Surface Material" options={["Weave", "Copper", "Blue Glaze"]} value={finish()} change={i => finish.set(i)} />
+            <Choices title="Environment Light" options={["Off", "Studio", "Skybox"]} value={sky()} change={i => sky.set(i)} />
+            <Action label={glow() ? "Disable Glow" : "Enable Glow"} onPress={() => glow.update(v => !v)} />
+            <Action label={line() ? "Hide Path" : "Show Path"} onPress={() => { line.update(v => !v); hit.set(""); }} />
+            <Action label="Reset View" onPress={() => reset.update(n => n + 1)} />
           </View>
         </Scroll>
-        <Action label="返回场景" onPress={props.close} />
+        <Action label="Back to Scene" onPress={props.close} />
       </View>
     </View>
   );

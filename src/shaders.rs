@@ -105,7 +105,7 @@ impl Plugin for SceneMaterials {
             .unwrap();
         register_material(app, "bands", |p: BandsProps| {
             if !(0.01..=512.).contains(&p.frequency) {
-                return Err("frequency 应为 0.01–512".into());
+                return Err("frequency must be between 0.01 and 512".into());
             }
             Ok(Bands {
                 color: tint(&p.color, p.frequency)?,
@@ -114,7 +114,7 @@ impl Plugin for SceneMaterials {
         });
         register_post_process(app, "duotone", |p: DuotoneProps| {
             if !(0.0..=1.).contains(&p.strength) {
-                return Err("strength 应为 0–1".into());
+                return Err("strength must be between 0 and 1".into());
             }
             Ok(Duotone {
                 dark: tint(&p.dark, p.strength)?,
@@ -123,7 +123,7 @@ impl Plugin for SceneMaterials {
         });
         register_component(app, "turntable", |p: Turntable| {
             if !p.angle.is_finite() || p.speed.abs() > 100. {
-                return Err("转角或转速无效".into());
+                return Err("Invalid turntable angle or speed".into());
             }
             Ok(p)
         });

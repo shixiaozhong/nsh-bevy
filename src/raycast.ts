@@ -46,16 +46,16 @@ export function createRaycaster(label: (id: number) => string | undefined) {
     for (const entry of pending.values()) entry.reject(new Error(message));
     pending.clear();
   }
-  cleanup(() => { closed = true; fail("画布已卸载"); });
+  cleanup(() => { closed = true; fail("Canvas unmounted"); });
   function query(ray: RayInput, all = false): Promise<Hit[]> {
     return new Promise((resolve, reject) => {
-      if (closed) throw new Error("画布已卸载");
-      if (pending.size >= 128) throw new RangeError("每个画布最多同时查询 128 条射线");
+      if (closed) throw new Error("Canvas unmounted");
+      if (pending.size >= 128) throw new RangeError("At most 128 concurrent raycasts per canvas");
       const finite = (v: readonly number[]) => v.every(n => Number.isFinite(Math.fround(n)));
       const magnitude = "origin" in ray ? Math.fround(Math.hypot(...ray.direction)) : 1;
       if (!magnitude || !Number.isFinite(magnitude) ||
           ("origin" in ray ? !finite(ray.origin) || !finite(ray.direction) : !finite(ray)))
-        throw new RangeError("射线坐标必须有限且方向不能为零");
+        throw new RangeError("Ray coordinates must be finite and direction must be non-zero");
       const request = { seq: ++seq, ray, all };
       pending.set(seq, { request, resolve, reject });
       // NSH may coalesce property writes. Keep unacknowledged requests until

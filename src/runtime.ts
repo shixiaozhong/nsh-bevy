@@ -36,7 +36,7 @@ export function createObjectRef(): ObjectRef {
   return {
     get current() { return current; },
     [attach](handle) {
-      if (handle && current) throw new Error("同一个 ObjectRef 不能同时绑定多个 3D 对象");
+      if (handle && current) throw new Error("An ObjectRef cannot be bound to multiple 3D objects at once");
       current = handle;
     },
   };
@@ -61,7 +61,7 @@ function bindObject(props: ObjectProps) {
   const override = signal<Override | null>(null);
   let mounted = true;
   function check() {
-    if (!mounted) throw new Error("3D 对象已卸载");
+    if (!mounted) throw new Error("3D object is unmounted");
   }
   function set(patch: TransformProps, transition?: Required<Transition>) {
     check();
@@ -91,7 +91,7 @@ function bindObject(props: ObjectProps) {
     },
     animateTo(patch, { durationMs, easing = "cubicInOut" }) {
       if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > 60000)
-        throw new RangeError("补间时长必须为 1 到 60000 整数毫秒");
+        throw new RangeError("Tween duration must be an integer between 1 and 60000 ms");
       set(patch, { durationMs, easing });
     },
     reset() { check(); override.set(null); },
@@ -159,7 +159,7 @@ export const Runtime = context<ReturnType<typeof createRuntime> | undefined>(und
 
 function runtime() {
   const value = Runtime();
-  if (!value) throw new Error("运行时接口必须位于 Canvas3D 内");
+  if (!value) throw new Error("Scene runtime hooks must be used inside Canvas3D");
   return value;
 }
 

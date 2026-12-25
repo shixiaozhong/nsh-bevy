@@ -39,10 +39,10 @@ pub struct Effects {
 impl Effects {
     pub fn validate(self) -> Result<(), String> {
         if !(0.0..=1.0).contains(&self.bloom) {
-            return Err("Bloom 强度应在 0 到 1 之间".into());
+            return Err("Bloom intensity must be between 0 and 1".into());
         }
         if self.ssao && self.anti_alias == Aa::Msaa4 {
-            return Err("SSAO 需关闭 MSAA 或选择 FXAA".into());
+            return Err("SSAO requires MSAA to be disabled or FXAA enabled".into());
         }
         Ok(())
     }

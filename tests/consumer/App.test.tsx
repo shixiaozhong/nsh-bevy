@@ -6,8 +6,8 @@ test("local module imports, history, overlay and picking", async () => {
     () => app.texts().some((t) => /^(Dx12|Metal|Vulkan|Gl|BrowserWebGpu) · 1$/.test(t)),
     { timeout: 15000 },
   );
-  await app.waitFor("本地组件");
+  await app.waitFor("Local Module");
   await app.press("canvas");
-  await app.waitFor("命中 cube");
+  await app.waitFor("Hit cube");
   await app.window("main").screenshot(".nsh/installed.png");
 });

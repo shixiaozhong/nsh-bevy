@@ -13,7 +13,7 @@ function Fixture() {
   }
   function edit() {
     const current = ref.current;
-    if (!current || current !== scene.getObject("part")) throw new Error("引用与查询不一致");
+    if (!current || current !== scene.getObject("part")) throw new Error("Ref and lookup mismatch");
     first = current;
     scene.batch(() => {
       current.setTransform({ position: [1, 0, 0] });
@@ -29,17 +29,17 @@ function Fixture() {
     visible.set(false);
   }
   function remount() {
-    if (ref.current || scene.getObject("part")) throw new Error("卸载后仍可查询对象");
+    if (ref.current || scene.getObject("part")) throw new Error("Object still queryable after unmount");
     visible.set(true);
   }
   function check() {
-    if (!ref.current || ref.current === first) throw new Error("挂载引用未更新");
+    if (!ref.current || ref.current === first) throw new Error("Mounted ref was not updated");
     try { first.rotateY(1); } catch (e) {
-      if (!(e instanceof Error) || !e.message.includes("已卸载")) throw e;
-      status.set("新对象旋转=" + ref.current.getTransform().rotation[1]);
+      if (!(e instanceof Error) || !e.message.includes("unmounted")) throw e;
+      status.set("new-rotation=" + ref.current.getTransform().rotation[1]);
       return;
     }
-    throw new Error("旧引用仍可写入");
+    throw new Error("Stale ref was still writable");
   }
   return <View class="flex-1 bg-background">
     <Canvas3D>
@@ -47,10 +47,10 @@ function Fixture() {
       <If when={visible()}><Box objectRef={ref} id="part" position={[x(), 0, 0]} /></If>
     </Canvas3D>
     <Text class="text-foreground">{status()}</Text>
-    <Action label="更新" onPress={edit} />
-    <Action label="还原并卸载" onPress={restore} />
-    <Action label="挂载" onPress={remount} />
-    <Action label="检查" onPress={check} />
+    <Action label="Update" onPress={edit} />
+    <Action label="Reset & Unmount" onPress={restore} />
+    <Action label="Mount" onPress={remount} />
+    <Action label="Check" onPress={check} />
   </View>;
 }
 

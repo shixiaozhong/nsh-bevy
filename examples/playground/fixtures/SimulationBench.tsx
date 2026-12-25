@@ -37,7 +37,7 @@ function SimulationBench() {
       </If>
     </Canvas3D>
     <If when={run() === 0}>
-      <Text>采样完成</Text>
+      <Text>Sampling complete</Text>
       <Each of={results()}>{s => <Text>{s()}</Text>}</Each>
     </If>
     <Text>{error()}</Text>

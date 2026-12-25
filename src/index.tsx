@@ -108,7 +108,7 @@ const Controls = context<((props: OrbitControlsProps) => void) | undefined>(unde
 
 export function OrbitControls(props: OrbitControlsProps) {
   const attach = Controls();
-  if (!attach) throw new Error("OrbitControls 必须位于 Canvas3D 内");
+  if (!attach) throw new Error("OrbitControls must be mounted inside Canvas3D");
   attach(props);
   return null;
 }
@@ -134,7 +134,7 @@ function createOrbit(reset: () => number) {
   const write = (value: OrbitState) => state.set({ reset: reset(), value });
   let last: MouseEvent | undefined;
   function attach(props: OrbitControlsProps) {
-    if (controls()) throw new Error("同一画布仅支持一个 OrbitControls");
+    if (controls()) throw new Error("Only one OrbitControls is allowed per canvas");
     controls.set(props);
     cleanup(() => { controls.set(undefined); write(initial()); last = undefined; });
   }
@@ -442,19 +442,19 @@ export function createCameraController(): CameraController {
   let send: ((command: Command) => void) | undefined;
   let rays: Raycaster | undefined;
   function run(command: Command) {
-    if (!send) throw new Error("相机控制器尚未绑定 Canvas3D");
+    if (!send) throw new Error("CameraController is not attached to a Canvas3D");
     send(command);
   }
   return {
     [bindCamera](apply, view, queries) {
-      if (send) throw new Error("相机控制器只能绑定一个画布");
+      if (send) throw new Error("CameraController can only be attached to one canvas");
       send = apply;
       read = view;
       rays = queries;
       cleanup(() => { send = undefined; rays = undefined; read = () => null; });
     },
-    raycast: ray => rays?.raycast(ray) ?? Promise.reject(new Error("相机控制器尚未绑定 Canvas3D")),
-    raycastAll: ray => rays?.raycastAll(ray) ?? Promise.reject(new Error("相机控制器尚未绑定 Canvas3D")),
+    raycast: ray => rays?.raycast(ray) ?? Promise.reject(new Error("CameraController is not attached to a Canvas3D")),
+    raycastAll: ray => rays?.raycastAll(ray) ?? Promise.reject(new Error("CameraController is not attached to a Canvas3D")),
     project: p => project(read(),p),
     unproject: p => unproject(read(),p),
     focus: (id, node) => run({ id, node }),
@@ -646,7 +646,7 @@ export interface AssetResource {
 
 function preload(src: string, kind: AssetKind): AssetResource {
   const register = Scene();
-  if (!register) throw new Error("资源预加载必须位于 Canvas3D 内");
+  if (!register) throw new Error("Asset preloading must be used inside Canvas3D");
   const result = signal<AssetEvent | undefined>(undefined);
   register(id => ({ type: "preload", id, src, kind }), undefined, event => result.set(event));
   return { src, state: () => result()?.state ?? "loading", error: () => result()?.error };
@@ -664,7 +664,7 @@ export function useTexture(src: string, usage: Exclude<AssetKind, "gltf"> = "col
 
 function registerNode(read: Parameters<Register>[0], props?: ObjectProps) {
   const register = Scene();
-  if (!register) throw new Error("3D 节点必须位于 Canvas3D 内");
+  if (!register) throw new Error("3D nodes must be mounted inside Canvas3D");
   return register(read, props);
 }
 
@@ -810,7 +810,7 @@ const Parts = context<((read: PartReader) => void) | undefined>(undefined);
 
 export function ModelNode(props: ModelNodeProps) {
   const register = Parts();
-  if (!register) throw new Error("ModelNode 必须位于 GLTFModel 内");
+  if (!register) throw new Error("ModelNode must be mounted inside GLTFModel");
   const material = useMaterial(props);
   register(() => {
     const s = props.scale;
@@ -993,7 +993,7 @@ const Material = context<((child: MaterialChild) => void) | undefined>(undefined
 
 function attachSurface(surface: () => ExtensionCall) {
   const attach = Material();
-  if (!attach) throw new Error("自定义材质必须位于 Box、Sphere 或 Mesh 内");
+  if (!attach) throw new Error("ShaderMaterial must be mounted inside Box, Sphere, or Mesh");
   attach({ surface });
   return null;
 }
@@ -1022,7 +1022,7 @@ export function RenderTexture(props: RenderTextureProps) {
 
 export function StandardMaterial(props: StandardMaterialProps) {
   const attach = Material();
-  if (!attach) throw new Error("StandardMaterial 必须位于 Box、Sphere、Mesh、Instances 或 ModelNode 内");
+  if (!attach) throw new Error("StandardMaterial must be mounted inside Box, Sphere, Mesh, Instances, or ModelNode");
   attach({ standard: props });
   return null;
 }
@@ -1030,8 +1030,8 @@ export function StandardMaterial(props: StandardMaterialProps) {
 function useMaterial(props: { material?: StandardMaterialProps }, allowSurface = false) {
   const child = signal<MaterialChild | undefined>(undefined);
   function attach(material: MaterialChild) {
-    if ("surface" in material && !allowSurface) throw new Error("自定义材质只支持 Box、Sphere 和 Mesh");
-    if (child() || props.material) throw new Error("每个几何体仅支持一个材质");
+    if ("surface" in material && !allowSurface) throw new Error("ShaderMaterial is only supported on Box, Sphere, and Mesh");
+    if (child() || props.material) throw new Error("Only one material is allowed per geometry");
     child.set(material);
     cleanup(() => child.set(undefined));
   }
@@ -1268,7 +1268,7 @@ export interface Html3DProps {
 }
 export function Html3D(props: Html3DProps) {
   const overlay = Overlay();
-  if (!overlay) throw new Error("Html3D 必须位于 Canvas3D 内");
+  if (!overlay) throw new Error("Html3D must be mounted inside Canvas3D");
   const point = overlay.attach(props);
   function style() {
     const p = point();
@@ -1315,7 +1315,7 @@ export function AngleMeasure(props: AngleMeasureProps) {
   const a = () => delta(props.start,props.vertex), b = () => delta(props.end,props.vertex);
   function label() {
     const u = a(), v = b(), n = Math.hypot(...u)*Math.hypot(...v);
-    if (!n) return "角度未定义";
+    if (!n) return "Undefined angle";
     const dot = (u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/n;
     return (Math.acos(Math.min(1, Math.max(-1, dot)))*180/Math.PI).toFixed(1)+"°";
   }
@@ -1343,7 +1343,7 @@ export function adjustTransform(base: TransformValue, mode: TransformMode, axis:
   const key = mode === "translate" ? "position" : mode === "rotate" ? "rotation" : "scale";
   const vector: [number, number, number] = [...base[key]];
   let v = vector[axis] + delta;
-  if (!Number.isFinite(v) || !Number.isFinite(snap) || snap < 0) throw new Error("变换或步长无效");
+  if (!Number.isFinite(v) || !Number.isFinite(snap) || snap < 0) throw new Error("Invalid transform value or snap step");
   if (snap > 0) v = Math.round(v/snap)*snap;
   const limit = key === "scale" ? 1000 : 10000;
   vector[axis] = Math.max(key === "scale" ? 0.001 : -limit, Math.min(limit,v));
@@ -1439,7 +1439,7 @@ export interface LODProps {
 /** Only instantiate the active subtree. Model loading and disposal use the existing asset lifecycle. */
 export function LOD(props: LODProps) {
   const overlay = Overlay();
-  if (!overlay) throw new Error("LOD 必须位于 Canvas3D 内");
+  if (!overlay) throw new Error("LOD must be mounted inside Canvas3D");
   const state = overlay.attach(props, () => [props.radius,props.distance,props.maxDistance ?? 100000]);
   const level = computed(() => state()?.[0] ?? 0);
   return <Group position={props.position}>

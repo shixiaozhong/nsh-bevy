@@ -39,7 +39,7 @@ pub fn validate(path: &str, sky: bool) -> Result<(), String> {
             .any(|p| matches!(p, "" | "." | "..") || p.ends_with([' ', '.']))
         || !(matches!(ext.as_str(), "png" | "jpg" | "jpeg") || sky && ext == "hdr")
     {
-        return Err(format!("纹理路径或格式无效：{path}"));
+        return Err(format!("Invalid texture path or format: {path}"));
     }
     Ok(())
 }
@@ -62,7 +62,7 @@ impl Panorama {
             || !(0.0..=100_000.).contains(&self.brightness)
             || !self.rotation.is_finite()
         {
-            return Err("EnvironmentMap 光照、背景亮度或旋转无效".into());
+            return Err("Invalid EnvironmentMap illuminance, brightness, or rotation".into());
         }
         Ok(())
     }
@@ -161,7 +161,7 @@ impl Cache {
         self.used.insert(key.clone());
         if self.used.len() > self.limit.unwrap_or(32) {
             return Err(format!(
-                "超出纹理预算，最多 {} 张",
+                "Texture budget exceeded (at most {} textures)",
                 self.limit.unwrap_or(32)
             ));
         }
@@ -174,7 +174,7 @@ impl Cache {
             {
                 server.add_async(async move {
                     std::panic::catch_unwind(|| decode(&path, usage))
-                        .unwrap_or_else(|_| Err("解码器异常退出".into()))
+                        .unwrap_or_else(|_| Err("Texture decoder exited unexpectedly".into()))
                         .map_err(std::io::Error::other)
                 })
             }
@@ -193,8 +193,10 @@ pub(crate) fn ready(world: &World, handle: &Handle<Image>, path: &str) -> Result
     match world.resource::<AssetServer>().load_state(handle.id()) {
         LoadState::Loaded => Ok(true),
         LoadState::Loading => Ok(false),
-        LoadState::Failed(error) => Err(format!("纹理加载失败 {path}：{error}")),
-        LoadState::NotLoaded => Err(format!("纹理加载失败 {path}：资源未注册")),
+        LoadState::Failed(error) => Err(format!("Failed to load texture {path}: {error}")),
+        LoadState::NotLoaded => Err(format!(
+            "Failed to load texture {path}: asset not registered"
+        )),
     }
 }
 
@@ -253,7 +255,7 @@ fn decode(path: &str, usage: Usage) -> Result<Image, String> {
         .canonicalize()
         .map_err(|e| e.to_string())?;
     if !file.starts_with(root) || !file.is_file() {
-        return Err("路径超出 assets 或不是文件".into());
+        return Err("Texture path is outside assets or not a file".into());
     }
     let reader = ImageReader::open(file).map_err(|e| e.to_string())?;
     decode_reader(reader, usage)
@@ -288,7 +290,9 @@ fn decode_reader<R: std::io::BufRead + std::io::Seek>(
 fn panorama(source: DynamicImage) -> Result<Image, String> {
     let (w, h) = (source.width(), source.height());
     if w != 2 * h || h < 32 {
-        return Err("环境贴图需要 2:1 等距柱状全景图，至少 64 × 32".into());
+        return Err(
+            "EnvironmentMap requires a 2:1 equirectangular panorama of at least 64x32".into(),
+        );
     }
     let linear = matches!(
         source,
@@ -297,7 +301,7 @@ fn panorama(source: DynamicImage) -> Result<Image, String> {
     let mut pixels = source.into_rgb32f();
     for c in pixels.as_mut().iter_mut() {
         if !c.is_finite() {
-            return Err("环境贴图含无效像素".into());
+            return Err("EnvironmentMap contains invalid pixels".into());
         }
         *c = if linear {
             c.clamp(0., 65504.)
@@ -378,7 +382,7 @@ mod tests {
         ] {
             assert!(validate(path, false).is_err(), "{path}");
         }
-        assert!(validate("images/纹理.PNG", false).is_ok());
+        assert!(validate("images/texture_01.PNG", false).is_ok());
         assert!(validate("light.hdr", true).is_ok());
         assert!(validate("asset:/assets/weave.png", false).is_ok());
         assert!(validate("asset:/assets/softbox.hdr", true).is_ok());

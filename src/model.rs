@@ -45,7 +45,7 @@ impl Source {
                 .any(|part| matches!(part, "" | "." | "..") || part.ends_with([' ', '.']))
             || !matches!(path.rsplit_once('.'), Some((_, "gltf" | "glb")))
         {
-            return Err("GLTFModel 需要 assets 内的相对 .glb 或 .gltf 路径".into());
+            return Err("GLTFModel requires a relative .glb or .gltf path inside assets".into());
         }
         Ok(())
     }
@@ -80,7 +80,9 @@ pub(crate) fn ready(world: &World, asset: &Handle<Gltf>, path: &str) -> Result<b
         Some((LoadState::Failed(error), _, _))
         | Some((_, _, RecursiveDependencyLoadState::Failed(error))) => {
             log::error!("GLTFModel {path}: {error}");
-            Err(format!("加载失败：{path}，请检查模型及依赖文件"))
+            Err(format!(
+                "Failed to load {path}; check the model and its dependencies"
+            ))
         }
         _ if !server.is_loaded_with_dependencies(asset.id()) => Ok(false),
         _ => Ok(true),
@@ -162,12 +164,12 @@ impl Model {
             let gltf = world
                 .resource::<Assets<Gltf>>()
                 .get(&self.asset)
-                .ok_or_else(|| format!("找不到模型：{path}"))?;
+                .ok_or_else(|| format!("Model not found: {path}"))?;
             let scene = match self.source.scene {
                 Some(i) => gltf.scenes.get(i),
                 None => gltf.default_scene.as_ref().or_else(|| gltf.scenes.first()),
             }
-            .ok_or_else(|| format!("模型中找不到指定场景：{path}"))?;
+            .ok_or_else(|| format!("Requested scene not found in model: {path}"))?;
             let root = WorldAssetRoot(scene.clone());
             world.entity_mut(self.entity).insert(root);
         }
@@ -208,7 +210,7 @@ mod tests {
         }
         assert!(
             Source {
-                src: "models/飞船.glb".into(),
+                src: "models/ship-alpha.glb".into(),
                 scene: Some(1)
             }
             .validate()

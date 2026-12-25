@@ -77,7 +77,7 @@ impl Orbit {
                 .iter()
                 .all(|x| x.is_finite())
         {
-            return Err("OrbitControls 目标或距离范围无效".into());
+            return Err("Invalid OrbitControls target or distance range".into());
         }
         let radius = (delta.length() * self.zoom.exp()).clamp(self.min_distance, self.max_distance);
         let yaw = delta.x.atan2(delta.z) + self.yaw;
@@ -235,38 +235,43 @@ impl Snapshot {
     }
 
     pub fn update(&mut self, value: &serde_json::Value) -> Result<Update, String> {
-        let revision = value["revision"].as_u64().ok_or("缺少场景序号")?;
-        let base = value["base"].as_u64().ok_or("缺少基准序号")?;
+        let revision = value["revision"].as_u64().ok_or("Missing scene revision")?;
+        let base = value["base"].as_u64().ok_or("Missing base revision")?;
         if revision == 0 || (base != 0 && (base != self.revision || revision <= base)) {
-            return Err("场景增量基准过期".into());
+            return Err("Scene patch base revision is stale".into());
         }
         let mut next = if base == 0 {
             BTreeMap::new()
         } else {
             self.nodes.clone()
         };
-        let removed = value["removed"].as_array().ok_or("缺少删除列表")?;
-        let changed = value["changed"].as_array().ok_or("缺少变更列表")?;
+        let removed = value["removed"]
+            .as_array()
+            .ok_or("Missing removed node list")?;
+        let changed = value["changed"]
+            .as_array()
+            .ok_or("Missing changed node list")?;
         let mut seen = BTreeSet::new();
         let mut positions = 0;
         for key in removed {
-            let id = u32::deserialize(key).map_err(|_| "删除序号无效")?;
+            let id = u32::deserialize(key).map_err(|_| "Invalid removed node key")?;
             if !seen.insert(id) || next.remove(&id).is_none() {
-                return Err("删除的场景节点不存在".into());
+                return Err("Removed scene node does not exist".into());
             }
         }
         for entry in changed {
-            let key = u32::deserialize(&entry["key"]).map_err(|_| "节点序号无效")?;
+            let key = u32::deserialize(&entry["key"]).map_err(|_| "Invalid node key")?;
             if key == 0 || !seen.insert(key) {
-                return Err("节点序号重复或无效".into());
+                return Err("Duplicate or invalid node key".into());
             }
             let raw = &entry["node"];
-            let mut node = Node::deserialize(raw).map_err(|e| format!("场景格式错误：{e}"))?;
+            let mut node =
+                Node::deserialize(raw).map_err(|e| format!("Invalid scene format: {e}"))?;
             if let Node::Batch(b) = &mut node {
                 if let Some(Node::Batch(old)) = next.get(&key) {
                     b.inherit(old, raw);
                 } else if raw.get("positions").is_none() {
-                    return Err("缺少实例坐标".into());
+                    return Err("Missing instance positions".into());
                 }
                 if raw.get("positions").is_some() {
                     b.validate_positions()?;
@@ -276,7 +281,7 @@ impl Snapshot {
             if let Node::Geometry(g) = &mut node {
                 if raw.get("data").is_none() {
                     let Some(Node::Geometry(old)) = next.get(&key) else {
-                        return Err("缺少几何数据".into());
+                        return Err("Missing geometry data".into());
                     };
                     g.inherit(old);
                 } else {
@@ -286,7 +291,7 @@ impl Snapshot {
             next.insert(key, node);
         }
         if next.len() > 1026 {
-            return Err("场景超过节点上限".into());
+            return Err("Scene exceeds node limit".into());
         }
         let scene = SceneData::validate(next.values().cloned())?;
         self.interactive = value["interactive"] == true;
@@ -338,13 +343,13 @@ impl SceneData {
 
     #[cfg(test)]
     pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
-        let nodes = value.as_array().ok_or("场景必须是节点数组")?;
+        let nodes = value.as_array().ok_or("Scene must be an array of nodes")?;
         if nodes.len() > 1026 {
-            return Err("场景超过节点上限".into());
+            return Err("Scene exceeds node limit".into());
         }
         let values = nodes
             .iter()
-            .map(|v| Node::deserialize(v).map_err(|e| format!("场景格式错误：{e}")))
+            .map(|v| Node::deserialize(v).map_err(|e| format!("Invalid scene format: {e}")))
             .collect::<Result<Vec<_>, _>>()?;
         for n in &values {
             if let Node::Batch(b) = n {
@@ -385,7 +390,7 @@ impl SceneData {
             };
             if let Some((id, local)) = spatial {
                 if !ids.insert(id) {
-                    return Err("节点 ID 重复".into());
+                    return Err("Duplicate node ID".into());
                 }
                 if !local.position.iter().all(|v| v.abs() <= 10000.)
                     || !local.rotation.iter().all(|v| v.is_finite())
@@ -394,21 +399,21 @@ impl SceneData {
                         .iter()
                         .all(|v| (0.001..=1000.).contains(&v.abs()))
                 {
-                    return Err("节点位置、旋转或缩放超出范围".into());
+                    return Err("Node position, rotation, or scale out of range".into());
                 }
                 if local
                     .transition
                     .is_some_and(|t| !(1..=60_000).contains(&t.duration_ms))
                 {
-                    return Err("补间时长必须为 1 到 60000 毫秒".into());
+                    return Err("Tween duration must be between 1 and 60000 ms".into());
                 }
                 let depth = match local.parent {
                     None => 0,
-                    Some(parent) => *depths.get(&parent).ok_or("父组不存在")?,
+                    Some(parent) => *depths.get(&parent).ok_or("Parent group does not exist")?,
                 };
                 if matches!(node, Node::Group { .. }) {
                     if depth >= 32 {
-                        return Err("分组最多嵌套 32 层".into());
+                        return Err("Group nesting cannot exceed 32 levels".into());
                     }
                     depths.insert(id, depth + 1);
                 }
@@ -416,7 +421,7 @@ impl SceneData {
             match node {
                 Node::Budget { spec } => {
                     if budget.replace(spec).is_some() {
-                        return Err("只能指定一个 SceneBudget".into());
+                        return Err("Only one SceneBudget is allowed per canvas".into());
                     }
                 }
                 Node::Camera {
@@ -429,7 +434,7 @@ impl SceneData {
                     spec.validate()?;
                     effects = spec;
                     if eye.replace(direction(position)?).is_some() {
-                        return Err("仅支持一台相机".into());
+                        return Err("Only one Camera3D is allowed per canvas".into());
                     }
                 }
                 Node::Light {
@@ -439,7 +444,7 @@ impl SceneData {
                     color,
                 } => {
                     if !(0.0..=100_000.0).contains(&illuminance) {
-                        return Err("灯光照度超出范围".into());
+                        return Err("Light illuminance out of range".into());
                     }
                     let color = match color {
                         Some(hex) => {
@@ -452,7 +457,7 @@ impl SceneData {
                         .replace((direction(position)?, illuminance, shadows, color))
                         .is_some()
                     {
-                        return Err("仅支持一盏平行光".into());
+                        return Err("Only one DirectionalLight is allowed per canvas".into());
                     }
                 }
                 Node::Decor { spec } => decor.push(spec),
@@ -485,11 +490,11 @@ impl SceneData {
                 }
                 Node::Preload(p) => {
                     if !ids.insert(p.id) {
-                        return Err("节点 ID 重复".into());
+                        return Err("Duplicate node ID".into());
                     }
                     p.validate()?;
                     if preloads.len() >= 64 {
-                        return Err("每个画布最多预加载 64 个资源".into());
+                        return Err("At most 64 preloaded assets are allowed per canvas".into());
                     }
                     preloads.push(p);
                 }
@@ -498,14 +503,14 @@ impl SceneData {
                     vertices += batch.vertices();
                     instance_count += batch.positions.len();
                     if instance_count > 50000 {
-                        return Err("每个画布最多 50000 个批量实例".into());
+                        return Err("At most 50000 batched instances are allowed per canvas".into());
                     }
                     batches.push(batch);
                 }
                 Node::Panorama { spec } => {
                     spec.validate()?;
                     if panorama.replace(spec).is_some() {
-                        return Err("一个画布只允许一张环境贴图".into());
+                        return Err("Only one EnvironmentMap is allowed per canvas".into());
                     }
                 }
                 Node::Geometry(mut g) => {
@@ -520,7 +525,7 @@ impl SceneData {
                         extensions.add(Slot::Surface(solid.id), call)?;
                     }
                     if !solid.size.iter().all(|n| (0.001..=1000.).contains(n)) {
-                        return Err("模型位置或尺寸超出范围".into());
+                        return Err("Object position or size out of range".into());
                     }
                     solid.material.validate()?;
                     solids.push(solid);
@@ -528,10 +533,10 @@ impl SceneData {
             }
         }
         if vertices > 300_000 {
-            return Err("每个画布最多 300000 个自定义顶点".into());
+            return Err("At most 300000 custom vertices are allowed per canvas".into());
         }
         if ids.len() > 1024 {
-            return Err("最多支持 1024 个空间节点".into());
+            return Err("At most 1024 spatial nodes are allowed per canvas".into());
         }
         let budget = budget.unwrap_or_default();
         if budget.models.is_some_and(|n| models.len() > n)
@@ -539,7 +544,7 @@ impl SceneData {
             || budget.instances.is_some_and(|n| instance_count > n)
         {
             return Err(format!(
-                "超出场景预算：{} 模型、{} 顶点、{} 实例",
+                "Scene budget exceeded: {} models, {} vertices, {} instances",
                 models.len(),
                 vertices,
                 instance_count
@@ -573,7 +578,7 @@ impl SceneData {
 fn direction(position: [f32; 3]) -> Result<Vec3, String> {
     let v = Vec3::from(position);
     if !v.is_finite() || !(0.1..=1000.).contains(&v.length()) || v.cross(Vec3::Y).length() < 0.001 {
-        Err("相机或灯光位置无效，请避开 Y 轴".into())
+        Err("Invalid camera or light position; avoid the Y axis".into())
     } else {
         Ok(v)
     }

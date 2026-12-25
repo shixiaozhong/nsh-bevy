@@ -16,7 +16,7 @@ export function Lighting(props: { close: () => void }) {
     time.set(seconds);
     restart.update(i => i + 1);
   }
-  const clip = signal("读取片段…");
+  const clip = signal("Loading clip...");
   const fault = signal("");
   return (
     <View class="flex-1 flex-row bg-background">
@@ -38,24 +38,24 @@ export function Lighting(props: { close: () => void }) {
           <Grid y={-1.278} size={11} divisions={22} color="#475974" />
           <Axes position={[-3.2, -1.26, 1.8]} size={1.35} />
         </If>
-        <GLTFModel src={pump} onLoad={info => clip.set(info.animations[0] ?? "缺少片段")}
+        <GLTFModel src={pump} onLoad={info => clip.set(info.animations[0] ?? "Missing clip")}
           animation={{ clip: "Disassemble", playing: playing(), loop: true,
             speed: [0.5, 1, 2][speed()], restart: restart(), time: time() }} />
       </Canvas3D>
       <View class="w-72 bg-card border-l border-border p-5 gap-4">
-        <Text class="text-xl font-semibold text-card-foreground">灯光与动画</Text>
+        <Text class="text-xl font-semibold text-card-foreground">Lighting & Animation</Text>
         <Text class={fault() ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{fault() || clip()}</Text>
-        <Choices title="主光源" options={["平行光", "点光源", "聚光灯"]} value={lighting()} change={i => lighting.set(i)} />
-        <Choices title="拆装速度" options={["半速", "原速", "倍速"]} value={speed()} change={i => speed.set(i)} />
-        <Action primary label={playing() ? "暂停拆装" : "播放拆装"} onPress={() => playing.update(v => !v)} />
+        <Choices title="Key Light" options={["Directional", "Point", "Spot"]} value={lighting()} change={i => lighting.set(i)} />
+        <Choices title="Playback Speed" options={["0.5x", "1x", "2x"]} value={speed()} change={i => speed.set(i)} />
+        <Action primary label={playing() ? "Pause Animation" : "Play Animation"} onPress={() => playing.update(v => !v)} />
         <View class="flex-row gap-2">
-          <View class="flex-1"><Action label="回到首帧" onPress={() => seek(0)} /></View>
-          <View class="flex-1"><Action label="定位 1 秒" onPress={() => seek(1)} /></View>
+          <View class="flex-1"><Action label="First Frame" onPress={() => seek(0)} /></View>
+          <View class="flex-1"><Action label="Seek 1s" onPress={() => seek(1)} /></View>
         </View>
-        <Action label={shadows() ? "关闭阴影" : "开启阴影"} onPress={() => shadows.update(v => !v)} />
-        <Action label={guides() ? "隐藏参考线" : "显示参考线"} onPress={() => guides.update(v => !v)} />
+        <Action label={shadows() ? "Disable Shadows" : "Enable Shadows"} onPress={() => shadows.update(v => !v)} />
+        <Action label={guides() ? "Hide Guides" : "Show Guides"} onPress={() => guides.update(v => !v)} />
         <View class="flex-1" />
-        <Action label="返回场景" onPress={props.close} />
+        <Action label="Back to Scene" onPress={props.close} />
       </View>
     </View>
   );

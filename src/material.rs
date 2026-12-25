@@ -30,9 +30,9 @@ pub struct Paint {
 
 pub(crate) fn rgb(hex: &str) -> Result<Srgba, String> {
     if hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Srgba::hex(hex).map_err(|_| "颜色格式应为 #RRGGBB".into());
+        return Srgba::hex(hex).map_err(|_| "Color must use #RRGGBB format".into());
     }
-    Err("颜色格式应为 #RRGGBB".into())
+    Err("Color must use #RRGGBB format".into())
 }
 
 impl Paint {
@@ -67,7 +67,7 @@ impl Paint {
             .iter()
             .all(|v| (0.0..=1.0).contains(v))
         {
-            return Err("金属度、粗糙度和不透明度必须在 0 到 1 之间".into());
+            return Err("Metalness, roughness, and opacity must be between 0 and 1".into());
         }
         for path in [
             &self.map,
@@ -99,7 +99,7 @@ impl Paint {
                 .offset
                 .is_some_and(|a| a.iter().any(|x| !x.is_finite() || x.abs() > 10000.))
         {
-            return Err("材质反射、涂层、透明阈值、发光强度或 UV 参数无效".into());
+            return Err("Invalid material reflectance, clearcoat, alphaCutoff, emissiveStrength, or UV parameters".into());
         }
         Ok(())
     }
