@@ -1,10 +1,10 @@
-# 原生插件接入
+# Native Plugin Integration
 
-如果只需要转台、条纹、双色调和副相机，可以直接使用[内置 TSX 组件](api.md#扩展机制与自定义材质)。当应用需要自己的 Bevy 系统、材质或后处理时，将插件链接进宿主，在创建第一个画布之前调用 `nsh_bevy::extensions::register_plugin`。宿主和插件需要使用同一份 nsh-bevy crate 与同一版本的 Bevy。当前项目锁定 Bevy 0.20.1。
+If you only need the built-in `turntable`, `bands`, `duotone`, and `RenderTexture` extensions, use the [built-in TSX components](api.md#extensions-and-custom-materials) directly. When your application needs custom Bevy systems, materials, or post-processing passes, link your plugin crate into the host and call `nsh_bevy::extensions::register_plugin` before the first canvas is created. Host and plugin must share the same `nsh-bevy` crate and Bevy version (currently pinned to Bevy `0.20.1`).
 
-## 注册组件
+## Registering a Component
 
-下面的插件根据业务参数控制一个组的可见性。构造函数接收经过 Serde 解码的参数，返回组件或错误。系统只在参数发生变化时更新可见性。
+The following plugin controls a group's visibility from JSON parameters decoded via Serde. Its system only updates `Visibility` when the component changes:
 
 ```rust
 use bevy::prelude::*;
@@ -29,43 +29,49 @@ impl Plugin for DisplayPlugin {
 
 fn update_display(mut query: Query<(&Display, &mut Visibility), Changed<Display>>) {
     for (display, mut visibility) in &mut query {
-        *visibility = if display.visible { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = if display.visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
-// 在宿主的原生初始化入口调用一次，向调用方传递注册错误。
+// Call once from the host's native startup hook and propagate any registration error.
 pub fn install_scene_plugins() -> Result<(), String> {
     register_plugin::<DisplayPlugin>()
 }
 ```
 
-TSX 调用与普通 Group 一样支持嵌套。下面的示例假设宿主已经调用了 `install_scene_plugins()`。
+On the TSX side, `NativeComponent` supports nesting just like `Group` (assuming the host has called `install_scene_plugins()`):
 
 ```tsx
 import { Box, NativeComponent } from "nsh-bevy";
 
 function Part(props: { visible: boolean }) {
-  return <NativeComponent name="factory.display" params={{ visible: props.visible }}>
-    <Box size={[1, 2, 1]} />
-  </NativeComponent>;
+  return (
+    <NativeComponent name="factory.display" params={{ visible: props.visible }}>
+      <Box size={[1, 2, 1]} />
+    </NativeComponent>
+  );
 }
 ```
 
-- `register_plugin::<P>()` 注册实现 Plugin 和 Default 的插件类型。进程内同一类型只注册一次，重复调用返回错误。注册只影响随后构建的 Bevy App。插件安装在 DefaultPlugins 之后、App.finish 之前。
-- 每个画布独立构造 App 和组件表。设备恢复时重新安装插件，并重放最新场景声明。不要跨画布或设备保存 Entity、Handle 或 GPU 资源。原生系统的临时状态不会写回 TSX。
-- 名称长度为 1 到 96 字节，不能全是空白。同类名称重复会导致画布初始化失败。业务插件建议使用带项目前缀的名称。内置组件名为 `turntable`，材质名为 `bands`、`renderTexture`，后处理名为 `duotone`。
-- 参数构造函数可能在同一声明的多次场景提交中执行，应保持无副作用。使用组件自己的类型，避免覆盖框架维护的 Transform、Visibility、ChildOf 等基础组件。删除节点时由 Bevy 清理其组件，插件可通过移除观察器清理其他关联资源。
-- NSH 拥有窗口、设备和队列。插件应使用当前 App 的资源，避免创建主窗口、调用 App.run 或单独提交呈现。按需模式静止时不运行 Update，需连续更新的示例应设置 `renderMode="always"`。
+- `register_plugin::<P>()` registers a plugin type implementing `Plugin + Default`. Each type may be registered once per process; duplicate calls return an error. Registration affects Bevy `App` instances built afterward, installed after `DefaultPlugins` and before `App::finish`.
+- Each canvas builds its own Bevy `App` and extension catalog. On device recovery, plugins are reinstalled and the latest validated scene is replayed. Never cache `Entity`, `Handle`, or GPU resources across canvases or devices. Transient native state is not synced back to TSX.
+- Extension names must be 1–96 bytes and non-blank. Duplicate names within the same kind cause canvas initialization to fail. Use a project prefix for custom plugins. Built-in names are `turntable` (component), `bands` and `renderTexture` (materials), and `duotone` (post-process).
+- Parameter constructors may run across repeated scene commits for the same declaration and should stay side-effect-free. Use your own component types instead of overwriting framework-managed `Transform`, `Visibility`, or `ChildOf` components. Bevy cleans up components when a node is removed; use removal observers for auxiliary resources.
+- NSH owns the window, device, and queue. Plugins must use the active `App`'s resources and must not create primary windows, call `App::run`, or submit separate present calls. On-demand canvases stop running `Update` while idle; continuous effects should use `renderMode="always"`.
 
-## 注册材质和后处理
+## Registering Materials and Post-Processing
 
-| 接口 | Rust 侧 | TSX 侧 |
+| API | Rust Side | TSX Side |
 | --- | --- | --- |
-| register_material | 构造自定义 Material。框架安装对应的 MaterialPlugin，并在网格实体上绑定 MeshMaterial3d。 | ShaderMaterial 的 name 选择注册项，uniforms 提供参数。 |
-| register_post_process | 构造 FullscreenMaterial。框架安装 FullscreenMaterialPlugin，将效果挂在主相机上。 | PostProcess 的 name 选择注册项，uniforms 提供参数。 |
+| `register_material` | Constructs a custom `Material`. The framework installs `MaterialPlugin` and attaches `MeshMaterial3d` on mesh entities. | `ShaderMaterial` selects the registered entry via `name` and passes `uniforms`. |
+| `register_post_process` | Constructs a `FullscreenMaterial`. The framework installs `FullscreenMaterialPlugin` and attaches the effect to the main camera. | `PostProcess` selects the registered entry via `name` and passes `uniforms`. |
 
-完整代码见 [SceneMaterials](../src/shaders.rs)。`bands` 通过 AsBindGroup 把颜色和频率打包到第 0 个 uniform 绑定，[片元着色器](../src/bands.wgsl) 使用 Bevy 0.20.1 材质绑定组 3 和默认网格顶点输出。`duotone` 使用 ExtractComponent 和 ShaderType，[全屏着色器](../src/duotone.wgsl) 在绑定组 0 读取场景纹理、采样器和参数，采用 Bevy 默认的 Core3d 色调映射前执行顺序。
+See [src/shaders.rs](../src/shaders.rs) for the complete built-in implementation. `bands` packs colors and frequency into bind group 3 binding 0 via `AsBindGroup` with [src/bands.wgsl](../src/bands.wgsl) using Bevy 0.20.1's default mesh vertex output. `duotone` uses `ExtractComponent` and `ShaderType`, reading the scene texture, sampler, and uniforms in bind group 0 via [src/duotone.wgsl](../src/duotone.wgsl) before Bevy's Core3d tonemapping pass.
 
-编写新材质时，为每个着色器使用不同的资源标识，在插件初始化期间注册着色器和构造函数。内置实现通过 `include_str!` 与 `Shader::from_wgsl` 嵌入源文件，随包分发。TSX 不接受任意着色器源码或可执行函数。自定义着色器若改变顶点位置或丢弃片元，CPU 拾取仍依据原始三角网格。
+When authoring new shaders, assign each shader a unique asset ID and register both the shader and material factory during plugin setup. Built-in shaders are embedded via `include_str!` and `Shader::from_wgsl` so they ship inside the crate. TSX never accepts raw shader source or executable code. If a custom shader displaces vertices or discards fragments, CPU picking still intersects the original triangle mesh.
 
-调试时可对照 [扩展示例](../examples/playground/src/Extensions.tsx) 和 [Windows 回归测试](../examples/playground/Extensions.test.tsx)。测试在同一画布上切换材质和副相机，最后重建画布，比较恢复前后的截图。
+For reference and testing, see [Extensions.tsx](../examples/playground/src/Extensions.tsx) and [Extensions.test.tsx](../examples/playground/Extensions.test.tsx), which toggle materials, secondary camera views, post-processing, and full canvas rebuilds on one canvas.

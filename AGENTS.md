@@ -1,17 +1,17 @@
-# nsh-bevy 开发规则
+# nsh-bevy Development Rules
 
-## 底层功能优先复用 Bevy
+## Prefer Reusing Bevy for Low-Level Features
 
-每次新增或改造底层功能前，先检查 Bevy 是否已提供对应能力。对照 [Cargo.toml](Cargo.toml) 中启用的特性和 [Cargo.lock](Cargo.lock) 锁定的版本，查阅对应版本的源码、官方文档或示例，确认 API 和适用条件。
+Before adding or refactoring any low-level capability, check whether Bevy already provides it. Cross-check the enabled features in [Cargo.toml](Cargo.toml) and the pinned version in [Cargo.lock](Cargo.lock), and inspect the matching Bevy source, official docs, or examples to confirm the API and applicability.
 
-按以下顺序评估，优先采用第一个满足需求的方案。
+Evaluate solutions in the following order and adopt the first option that meets the requirement:
 
-1. **Bevy 官方内置能力**。优先复用当前配置下已有的组件、系统和工具函数。
-2. **Bevy 官方可选 Feature**。检查未启用的官方模块，按需开启最少的特性。
-3. **成熟且兼容的 Bevy 生态插件**。核实维护状态、版本兼容性和新增依赖，确认插件适用于 NSH 提供窗口和 GPU 设备的运行方式。
-4. **自定义 Bevy Plugin**。复用已有系统，只实现缺失的部分。
-5. **直接使用 wgpu 自研**。仅在以上方案无法满足需求时使用，遵守 NSH 共享设备、队列和渲染目标的生命周期约束。
+1. **Built-in Bevy capabilities** — Reuse existing components, systems, and utilities already available under the current configuration.
+2. **Optional official Bevy features** — Inspect disabled official modules and enable only the minimal required features.
+3. **Mature, compatible Bevy ecosystem crates** — Verify maintenance status, version compatibility, and added dependencies, ensuring compatibility with NSH's host-owned window and GPU device model.
+4. **Custom Bevy Plugin** — Reuse existing Bevy systems and implement only the missing pieces.
+5. **Direct wgpu implementation** — Use only when none of the above can satisfy the requirement, while respecting NSH's shared device, queue, and render-target lifecycle constraints.
 
-如果 Bevy 只覆盖部分需求，保留必要的项目逻辑。例如，评估复用网格射线求交时，仍需保证批量实例索引、glTF 零件定位和 TSX 事件行为一致。
+When Bevy covers only part of a requirement, keep the necessary project-specific glue. For example, when reusing mesh ray intersection, still preserve batched instance indices, glTF part mapping, and TSX pointer event semantics.
 
-选择较低优先级方案时，在交付说明中简述已核对的能力和具体限制。若依据是性能瓶颈，给出测量结果，未实测的判断标为假设。
+When choosing a lower-priority option, briefly document the evaluated capabilities and their concrete limitations in the delivery summary. If the decision is based on a performance bottleneck, include measurements; clearly label unmeasured judgments as hypotheses.

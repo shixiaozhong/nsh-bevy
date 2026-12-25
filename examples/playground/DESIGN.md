@@ -1,64 +1,68 @@
-# Windows 场景实验室
+# Scene Playground Design Notes
 
-主要任务是观察单一 gpuView 对场景变更的反馈。左侧把剩余空间交给 3D 视图，底栏呈现渲染线程实际返回的后端、尺寸和模型数量。右侧面板宽 320 点。系统标题栏支持移动和缩放，最低内容尺寸 820 × 604。
+The Playground demonstrates how a single NSH `gpuView` responds to declarative 3D scene updates. The 3D viewport takes all remaining space on the left, with a bottom status bar reporting the active GPU backend, physical dimensions, and rendered entity count. The right control panel is 320 logical points wide. The window supports standard moving and resizing with a minimum content size of `820 × 604`.
 
-采用 NSH 内置明暗语义主题。窗口使用 background 和 foreground，面板使用 card，选项用 muted 底色与 background 选中态，主动作使用 primary，错误用 destructive。模型颜色是渲染数据，独立于 UI 主题。控件由 src/ui 包装 Button 与 ToggleGroup / Toggle，保留键盘焦点和读屏状态。
+The UI uses NSH's built-in semantic light/dark theme tokens: `background` and `foreground` for the window, `card` for panels, `muted` with `background` selected state for toggle options, `primary` for primary actions, and `destructive` for errors. 3D material colors are scene data independent of the UI theme. Controls in `src/ui` wrap `Button` and `ToggleGroup` / `Toggle` to preserve keyboard focus and accessibility state.
 
-## 动效
+## Motion
 
-变换编辑沿用应用实验室的单选组切换透视、正交与正面视角。投影即时切换，相机位姿由 Bevy 在 420 毫秒内缓入缓出，减少动态效果时直接到位。移动模式下抓住零件沿屏幕平面移动，松开时保留位置并显示完成状态。轴手柄和键盘微调仍可用于精确操作。
+Transform Editor reuses App Studio's segmented choices to switch between Perspective, Orthographic, and Front views. Projection changes apply immediately while camera pose eases in Bevy over 420 ms (instant when reduced motion is enabled). In Translate mode, dragging a part slides it along the screen plane and commits on release; axis gizmos and sidebar nudging remain available for precision edits.
 
-运行时示例沿用应用实验室的画布和控制面板。用户通过可键盘操作的 Action 启停转子、升降护罩和复位，面板显示转角与故障。转子默认静止，仅显式启动后按帧转动，暂停与离开页面时停止订阅。护罩与两侧支架在 650 毫秒内以 cubicInOut 同步升降，开启减少动态效果时立即到位。复位立即还原。按钮沿用现有悬停、按下和焦点反馈。
+RuntimeLab uses the same canvas + sidebar layout with keyboard-accessible actions for starting/pausing the rotor, raising/lowering the guard, and resetting. The rotor starts stationary, subscribes to frame ticks only while active, and unsubscribes on pause or unmount. The guard and side rails animate together over 650 ms with `cubicInOut` (instant with reduced motion); reset restores immediately.
 
-- 旋转来自 Rust 帧时钟，速度为 0.28、0.62 或 1.35 弧度每秒。暂停后按需绘制，恢复时不追赶暂停时间。系统要求减少动态效果时初始暂停。
-- 选项切换即时改变选中态。按钮悬停和按下使用透明度或背景反馈，键盘焦点显示边框。
-- 模型、配色、窗口尺寸变化在下一次提交时生效。重置恢复初始配置与角度。
+- Continuous rotation uses Rust's frame clock at `0.28`, `0.62`, or `1.35` rad/s. Pausing stops continuous rendering and resuming does not catch up paused time. Initial rotation is paused when reduced motion is enabled.
+- Segmented options update selection immediately. Buttons provide hover/press feedback and visible keyboard focus outlines.
+- Model, palette, and viewport resize changes apply on the next frame submission; reset restores default settings and rotation.
 
-## 第二阶段
-画布左键环绕、右键平移、滚轮缩放，拖动实时跟随，无惯性。切换模型时恢复视角和旋转角度，让新模型的正面可见。重置同时恢复视角和旋转。模型选择增加一架本地 glTF 飞行器；分组切换展示缩放与倾角。沿用互斥选项和原生主题，加载失败在状态栏提示。
+## Stage 2 · Hierarchy, Camera, and Models
 
-## 第三阶段
-模型切换区加入设备视图。使用现有语义色、Action 和 Choices，画布下方显示选中设备，侧栏显示材质选项。移入设备立即增加自发光，移出恢复。点击选中改变颜色和详情，空白取消选择。选中不驱动额外动画，设备初始静止。
+Left-drag orbits, right-drag pans, and scroll zooms directly without inertia. Switching models resets view and rotation so the new model faces forward. Reset restores both camera and scene rotation. Model choices include a local glTF spacecraft (`aster.glb`); pose options demonstrate group rotation and scaling. Load errors appear in the status bar.
 
-## 第四阶段 · 三维设备查看器
+## Stage 3 · Picking, Events, and Materials
 
-从场景控制进入设备查看器。左侧为可滚动零件树，中间为泵组模型，右侧列出选中零件的状态和操作。树节点使用语义按钮，支持键盘选择，选中行使用 muted 底色和文字提示，属性与画布共用选择状态。保持原主题和尺寸体系，琥珀色为模型高亮数据。加载时显示提示，出错时保留返回操作。
+Model choices include an interactive Equipment scene using existing semantic colors, `Action`, and `Choices`. Selected equipment appears below the canvas and shell finish options appear in the sidebar. Hovering increases emissive brightness immediately; clicking selects the unit and updates status; clicking empty background clears selection. Equipment starts stationary with no idle animation.
 
-动效清单
-- 按钮悬停、按下和键盘焦点沿用现有控件反馈。树行悬停改变底色。
-- 选择或移入零件随下一帧高亮，离开后恢复选中项或原材质。隐藏、材质切换和还原直接更新实体。
-- 聚焦、适配、复位直接切换取景，无自动旋转或过渡飞行，避免减少动态效果模式下的额外运动。
+## Stage 4 · 3D Device Viewer
 
-## 第五阶段 · 灯光与动画
+Accessible from Scene Controls, the viewer places a scrollable part tree on the left, the pump assembly in the center, and part attributes/actions on the right. Tree rows use semantic buttons with keyboard support and muted highlight state shared with the canvas. Amber highlight is scene data. Loading states show inline feedback and errors keep navigation back to Scene Controls available.
 
-场景控制增加实验入口。复用 Action 与 Choices，左侧画布展示泵组的拆装动画和阴影，右侧控制播放、速度、灯光、阴影与参考线。保持原生明暗主题、焦点框与按压反馈。默认停在起始帧，主动播放后按片段时间插值，暂停保持姿态，重播从起点开始。照明和辅助组件随下一帧更新。
+Motion checklist:
+- Buttons and tree rows use standard hover, press, and focus feedback.
+- Hovering or selecting a part highlights on the next frame and restores previous selection or base material on leave. Hide, alert material, and reset update entities immediately.
+- Focus, fit, and reset frame directly without idle spin or flight animations so reduced-motion behavior stays predictable.
 
-## 第六阶段 · 批量场景
+## Stage 5 · Lighting & Animation
 
-场景控制并列放置“灯光与动画”和“批量场景”。批量场景沿用左画布、右控制区，显示原生端确认的批量数、实例数和拾取编号。动作沿用 Action 和 Choices 的悬停、焦点与按下反馈。切换规模与材质在下一次场景提交生效；默认静止，仅用户开启旋转后连续绘制。支持用键盘选择中心实例。
+Opens from Scene Controls with the pump disassembly animation and shadows on the left, and playback, speed, light type, shadow, and helper controls on the right. Playback starts paused on frame 0; playing interpolates clip time, pausing holds pose, and seeking or rewinding jumps cleanly. Lighting and helpers update on the next frame.
 
-## 第八阶段 · 性能实验室
+## Stage 6 · Batched Field
 
-Windows 画布保留左侧空间，右侧可滚动区域使用原生 Action、Choices 和语义主题。默认静态，用户可选择规模、切换材质、检查拾取、卸载资源或运行固定帧数的采样。统计仅由原生端回报，CPU 和 GPU 数据分开显示，未取得 GPU 时间时显示不可用。柱形历史采用主题色。按钮保持悬停、按下和焦点反馈。仅在用户主动测试时连续绘制，结束后回到按需模式，切换样本与资源回收不附加动效。
+Placed alongside Lighting & Animation, Batched Field uses the left-canvas / right-panel layout to display native-confirmed batch count, instance count, and picked index. Scale and palette changes apply on the next scene commit. The field starts stationary and draws continuously only when rotation is toggled on. Center instance selection is accessible via keyboard.
 
-## 第九阶段 · 双画布
-两个并排的独立预览区展示同一泵组的不同状态。顶部提供返回和切换布局，画布下方分别提供视角、选中和重建操作。加载、重建、错误均有文字提示。沿用原生主题和 Action 的悬停、按下、键盘焦点反馈。默认静止，拖动时即时环绕，聚焦与重建直接更新，不添加过渡动画。
+## Stage 8 · Performance Lab
 
-## 第十阶段 · 材质工坊
-沿用现有画布与右侧控制区，带纹理的自定义曲面作为视觉焦点，空间曲线标出包围路径。尺寸和焦点反馈复用 Action 与 Choices，控制区在小窗口可滚动。切换表面、环境或几何体时原位更新，显示已提交的顶点和对象信息，加载失败显示提示。按需绘制，无自动运动，拖动与缩放沿用 OrbitControls。键盘可选择选项、控制轨迹开关和复位视角。
+Keeps the canvas on the left and a scrollable control/telemetry sidebar on the right. Starts idle; users can change instance scale, swap materials, test picking, release/restore instances, or run a fixed 30-frame benchmark after 5 warmup frames. Metrics come strictly from native callbacks with CPU and GPU queue timings separated (`—` when unavailable). Frame history bars use the primary theme color. Continuous rendering runs only during active benchmarking or Continuous mode.
 
-## 空间交互和编辑
+## Stage 9 · Dual Canvas
 
-沿用右侧控制区和共享 Action、Choices。监控台用原生浮层展示模拟状态与测量值，随投影定位，遮挡时隐藏，用户选择告警才聚焦。编辑器按拖动即时更新，吸附、撤销与载入不插入过渡。设备拆解、剖面、画质和远近细节仅随控制项与视角改变。默认场景静止，按钮保留悬停、按下和键盘反馈，错误使用主题语义色。
+Displays two independent side-by-side previews of the pump assembly with top bar controls to toggle single-pane layout or return home, and per-pane controls below each canvas to focus, reset, or rebuild. Loading, recovery, and errors show inline status text. Both canvases start stationary with direct orbit and instant focus/rebuild updates.
 
-## 第十五阶段 · 模拟与调试
+## Stage 10 · Material Workshop
 
-初始画布保持静止，左侧暖色落球、右侧青色粒子和上方立体标题分区显示。右侧使用可滚动的原生面板，沿用 Action 和 NodeRow 及其焦点样式。点击画布或通过键盘选择列表对象都可查看当前值。位置和速度保留两位小数，休眠、暂停与错误均用文字反馈。
+Highlights a textured custom surface (`Trefoil Knot` / `Torus`) surrounded by a pickable 3D `Line` path, with a scrollable sidebar on the right. Switching geometry, material finish, or HDR environment updates in place and displays confirmed vertex and object counts. Renders on demand with OrbitControls and full keyboard support for options, path toggle, and view reset.
 
-## 第十四阶段 · 扩展示例
+## Spatial Interaction & Editing
 
-“应用实验室 → 扩展”在同一画面并排展示球体和副相机屏幕。右侧控制区可滚动，沿用主题色、Choices 和 Action。主画面的变换和屏幕视角分别控制，双色调作用于整个画面。点击反馈和画布版本使用文字呈现，错误使用主题错误色。默认静止，点击后原位切换，无自动播放。
+Uses the shared right sidebar and controls. Digital Twin projects native overlay cards and measurements anchored to the 3D model, hiding occluded anchors and focusing only on explicit user action. Transform Editor updates immediately on drag with no synthetic transitions on snap, undo, or load. Assembly Inspect, Quality, and LOD & Budget respond directly to control changes and camera movement.
 
-## 第十三阶段 · 资源与实例示例
+## Stage 15 · Simulation & Inspector
 
-独立示例用三块梯形展示共享网格，移动中间成员时同时改变高度、角度、大小与颜色。下方显示资源状态、对象与坐标计数、射线命中结果。沿用主题前景色和 Action 的悬停、按下、焦点反馈。移动、还原、应用和隐藏资源均即时完成，无自动动画。
+Starts paused with a warm rigid-body ball on the left, cyan particles on the right, and extruded 3D text above. The scrollable sidebar reuses `Action` and `NodeRow` with keyboard focus support. Selecting objects on canvas or in the Scene Inspector displays world position and velocity formatted to two decimals, plus text status for sleep, pause, and faults.
+
+## Stage 14 · Extensions
+
+**App Studio → Extensions** displays the custom-shaded sphere and live secondary-camera screen side by side. The scrollable sidebar controls sphere shading, turntable rotation, secondary camera angle, screen visibility, full-screen duotone post-processing, and canvas rebuilds. Click feedback and canvas generation render as text; faults use the destructive color token.
+
+## Stage 13 · Resources & Sparse Instance Updates
+
+The standalone fixture renders three trapezoid tiles sharing one custom `MeshData`, updating the middle instance's position, rotation, scale, and color via sparse `updates`. Status text below reports preload state, object/asset counts, transferred positions, and raycast results. All actions apply immediately without automatic animations.

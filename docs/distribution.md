@@ -1,64 +1,64 @@
-# 环境兼容性与本地分发
+# Compatibility & Local Distribution
 
-## 验证范围
+## Verified Matrix
 
-| 环境 | 本地覆盖 |
+| Environment | Local Coverage |
 | --- | --- |
-| Windows 11 x64，系统构建 26300，AMD Radeon(TM) Graphics，DX12 | NSH Windows 无界面宿主，实际设备渲染及采样。800 × 600 逻辑点的接入样例得到 1000 × 750 像素截图 |
-| macOS (Apple Silicon / Metal) 与 Chrome WebGPU (`wasm32`) | NSH macOS 无界面宿主与 Web 无头浏览器，全部 18 组 Playground 用例、设备恢复测试及截图抽检 |
-| NSH CLI 0.11.0，nsh-core / nsh-gpu 0.11.0 | 项目本地路径和解压后的本地路径，单画布、同窗双画布、显式重建 |
-| Rust 1.100.x，Bevy 0.20.1 | 组件锁文件、原生与 `wasm32` 编译、Clippy、设备切换测试、图形特性 |
-| 其他 NSH / Bevy 版本、Linux、移动端、多窗口 | 暂无兼容性结论。真实驱动崩溃后的恢复仍依赖宿主 |
+| Windows 11 x64 (Build 26300, AMD Radeon Graphics, DX12) | NSH headless Windows host with real GPU rendering and pixel sampling (800×600 logical points → 1000×750 physical pixels) |
+| macOS (Apple Silicon / Metal) & Chrome WebGPU (`wasm32`) | NSH headless macOS host and headless Web browser covering all 18 Playground suites, consumer smoke tests, and screenshot sampling |
+| NSH CLI 0.11.0, `nsh-core` / `nsh-gpu` 0.11.0 | Local repo path and extracted local archive; single canvas, dual canvas in one window, explicit rebuild |
+| Rust 1.100.x, Bevy 0.20.1 | Locked dependencies, native and `wasm32` builds, Clippy, device-swap recovery tests, optional Cargo features |
+| Other NSH / Bevy versions, Linux, mobile, multi-window | Not yet verified. Recovery after real GPU driver resets still depends on the host |
 
-## 一键回归
+## Full Regression Check
 
-Windows（PowerShell 7，需配置 MSVC、Windows SDK、NSH 及 Rust 工具链）：
+Windows (PowerShell 7 with MSVC, Windows SDK, NSH, and Rust toolchains):
 
 ```powershell
 .\dev.ps1 verify
 ```
 
-macOS / POSIX Shell（自动识别目标，或通过 `--target web` 切换 WebGPU）：
+macOS / POSIX Shell (auto-detects the host target, or pass `--target web` for WebGPU):
 
 ```bash
 ./dev.sh verify
 ./dev.sh verify --target web --skip-screenshots
 ```
 
-先执行 nsh check，查找 PATH 上的 tsc 或 NSH 自带的 TypeScript，执行公开接口正反例、格式检查和 Clippy。随后运行 Rust 单元测试、Windows 下的 DX12 设备恢复测试、Playground 的 UI 回归用例和画布像素采样检查（Windows 使用 `verify-*.ps1`，macOS / POSIX 使用 `examples/playground/scripts/verify-screenshots.py`）。失败时脚本抛出错误，原有环境变量会还原。测试图片位于 examples/playground/.nsh。不同显卡的像素不作跨设备比较。重复性能采样另用 `.\dev.ps1 bench` 或 `./dev.sh bench`。
+This runs `nsh check`, locates `tsc` (on `PATH` or bundled by NSH) to type-check public API contract tests, checks `cargo fmt` and Clippy, and then runs Rust unit tests, the DX12 device-recovery test (Windows), all Playground UI suites, and screenshot pixel-sampling checks (`verify-*.ps1` on Windows, `examples/playground/scripts/verify-screenshots.py` on macOS/POSIX). Any failure aborts the script and restores environment variables. Captured images are stored under `examples/playground/.nsh`. Pixel comparisons are not meant to be run across different GPUs. Use `.\dev.ps1 bench` or `./dev.sh bench` for repeatable benchmarks.
 
-## 生成本地组件包
+## Building a Local Source Archive
 
-Windows（PowerShell 7）：
+Windows (PowerShell 7):
 
 ```powershell
-.\distribute.ps1 -SmokeTest                   # Windows DX12 消费端冒烟（默认）
-.\distribute.ps1 -SmokeTest -Target web       # WebGPU (wasm32) 消费端冒烟
+.\distribute.ps1 -SmokeTest                   # Windows DX12 consumer smoke test (default)
+.\distribute.ps1 -SmokeTest -Target web       # WebGPU (wasm32) consumer smoke test
 ```
 
-macOS / POSIX Shell：
+macOS / POSIX Shell:
 
 ```bash
-./distribute.sh --smoke-test                  # macOS 自动使用 --target macos
-./distribute.sh --smoke-test --target web     # WebGPU (wasm32) 消费端冒烟
+./distribute.sh --smoke-test                  # macOS Metal consumer smoke test (auto-detected)
+./distribute.sh --smoke-test --target web     # WebGPU (wasm32) consumer smoke test
 ```
 
-脚本只归档 Git 的当前提交。工作区与暂存区改动不会进入包。默认输出到 target 下的全新目录，可通过 `-Destination` / `--destination` 指定新目录，若目录已存在则拒绝写入。每次输出包含以下文件。
+The script archives Git `HEAD` only; working-tree and staged changes are excluded. By default it outputs to a fresh directory under `target/`, or to a new directory passed via `-Destination` / `--destination` (refusing to overwrite an existing path). Each export produces:
 
-- nsh-bevy.zip 只含 Cargo.toml、Cargo.lock、LICENSE、nsh.json 和 src。项目的资产、构建缓存和独立接入工程不随包分发。
-- manifest.json 记录源码提交及压缩包的 SHA256，便于传输后用 `Get-FileHash` 或 `shasum -a 256` 复核。哈希用于校验文件一致性。
-- nsh-bevy 为已解压的组件根目录。指定 `-SmokeTest` / `--smoke-test` 后，旁边另建一个 consumer 测试目录。脚本在这里运行 `nsh add`、`nsh check` 和对应平台的无界面消费端测试（Windows / macOS / Web），覆盖历史记录、非法文档、三维渲染、标注和拾取。它不修改现有应用。
+- `nsh-bevy.zip` containing only `Cargo.toml`, `Cargo.lock`, `LICENSE`, `nsh.json`, and `src`. Example assets, build caches, and standalone consumer apps are excluded.
+- `manifest.json` recording the Git commit SHA and archive SHA-256 hash so recipients can verify integrity with `Get-FileHash` or `shasum -a 256`.
+- `nsh-bevy/` extracted from the archive. When `-SmokeTest` / `--smoke-test` is enabled, a sibling `consumer/` app is created to run `nsh add`, `nsh check`, and headless consumer tests (`windows`, `macos`, or `web`) covering scene history, invalid JSON rejection, 3D rendering, overlays, and picking without modifying any existing app.
 
-### 可选 Cargo 特性
+### Optional Cargo Features
 
-`Cargo.toml` 默认开启 `physics`（`bevy_rapier3d`）、`particles`（`bevy_sprinkles`）与 `text3d`（`meshtext` + `bevy/bevy_text` + `bevy/default_font`）。在 Rust 宿主或自定义构建中可按需裁剪（例如 `default-features = false` 或只启用所需特性），减少编译耗时和二进制体积；未启用的组件在场景校验阶段会返回明确提示。
+`Cargo.toml` enables `physics` (`bevy_rapier3d`), `particles` (`bevy_sprinkles`), and `text3d` (`meshtext` + `bevy/bevy_text` + `bevy/default_font`) by default. Rust hosts or custom builds can opt out (for example via `default-features = false` or enabling only needed features) to cut compile times and binary size; disabled components return a clear validation error during scene parsing.
 
-本地接入时将解压目录保存在稳定路径，避免长期引用会被清理的 target 目录。进入使用方项目执行以下命令。
+For local integration, keep the extracted directory in a stable path rather than inside a cleanable `target/` directory, then run inside your host app:
 
-```powershell
-nsh add --path C:/nsh-bevy-local/nsh-bevy
+```bash
+nsh add --path /path/to/nsh-bevy-local/nsh-bevy
 nsh check
-nsh run --target windows
+nsh run --target macos   # or --target windows / --target web
 ```
 
-从 `nsh-bevy` 导入公共组件。宿主需要编译原生代码，首次使用可能下载 Cargo 依赖。导出的包不包含第三方依赖缓存和编译后的宿主。项目中的 glTF、贴图与全景图放在宿主 assets 中。脚本不访问 GitHub 私有仓库，不创建标签或发布包。
+Import public components from `nsh-bevy`. The host compiles native or WebGPU code and may download Cargo crates on first build. Exported archives do not include third-party dependency caches or prebuilt hosts. Application glTF models, textures, and HDR maps live in the host app's `assets/` directory. The distribution scripts never access remote repositories, create tags, or publish packages.
