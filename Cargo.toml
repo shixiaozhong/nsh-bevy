@@ -2,6 +2,12 @@
 name = "nsh-bevy"
 version = "0.3.0"
 edition = "2024"
+description = "Declarative TSX 3D scene components backed by Bevy for Native Shell (NSH) apps"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/shixiaozhong/nsh-bevy"
+readme = "README.md"
+keywords = ["nsh", "bevy", "3d", "gpu", "tsx"]
+categories = ["graphics", "rendering", "gui"]
 publish = false
 
 [features]

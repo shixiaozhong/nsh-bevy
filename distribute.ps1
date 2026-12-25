@@ -1,6 +1,12 @@
 # Export the committed module only. Never publish or edit a caller's app.
 [CmdletBinding()]
-param([string]$Destination, [switch]$SmokeTest)
+param(
+    [string]$Destination,
+    [switch]$SmokeTest,
+    [ValidateSet("windows", "macos", "web")]
+    [string]$Target = "windows",
+    [string]$Browser
+)
 $ErrorActionPreference = "Stop"
 $revision = git -C $PSScriptRoot rev-parse --verify HEAD
 if ($LASTEXITCODE) { throw "A committed source tree is required." }
@@ -34,8 +40,10 @@ if ($SmokeTest) {
         if ($LASTEXITCODE) { throw "Local installation failed." }
         nsh check
         if ($LASTEXITCODE) { throw "Consumer check failed." }
-        nsh test App.test.tsx --target windows --headless
-        if ($LASTEXITCODE) { throw "Consumer smoke test failed." }
+        $testArgs = @("test", "App.test.tsx", "--target", $Target, "--headless")
+        if ($Browser) { $testArgs += @("--browser", $Browser) }
+        & nsh @testArgs
+        if ($LASTEXITCODE) { throw "Consumer smoke test failed on target '$Target'." }
     } finally {
         Pop-Location
         $env:CARGO_TARGET_DIR = $oldTarget

@@ -37,7 +37,7 @@ export function Scene() {
 
 ## 验证与本地分发
 
-`.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，运行 `.\distribute.ps1 -SmokeTest` 从本地 HEAD 导出，并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
+`.\dev.ps1 verify` 串行执行类型、格式、Clippy、Rust、设备恢复、Windows UI 与画布截图检查。需要制作本地 nshm 源码包时，Windows 可运行 `.\distribute.ps1 -SmokeTest`（支持 `-Target windows|web`），macOS / POSIX 环境可运行 `./distribute.sh --smoke-test`（支持 `--target macos|web`），均从本地 HEAD 导出并用新建的最小应用验证接入。详见[环境兼容性与分发说明](docs/distribution.md)。
 
 ## 第十五阶段 · 组件生态
 

@@ -1,4 +1,4 @@
-//! NSH native module for the Windows Bevy canvas.
+//! NSH native module for the Bevy 3D canvas (DX12, Metal, and WebGPU).
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
 

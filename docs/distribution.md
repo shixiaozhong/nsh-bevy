@@ -22,15 +22,29 @@
 
 ## 生成本地组件包
 
+Windows（PowerShell 7）：
+
 ```powershell
-.\distribute.ps1 -SmokeTest
+.\distribute.ps1 -SmokeTest                   # Windows DX12 消费端冒烟（默认）
+.\distribute.ps1 -SmokeTest -Target web       # WebGPU (wasm32) 消费端冒烟
 ```
 
-脚本只归档 Git 的当前提交。工作区与暂存区改动不会进入包。默认输出到 target 下的全新目录，可指定 `-Destination C:\nsh-bevy-local`，若目录已存在则拒绝写入。每次输出包含以下文件。
+macOS / POSIX Shell：
+
+```bash
+./distribute.sh --smoke-test                  # macOS 自动使用 --target macos
+./distribute.sh --smoke-test --target web     # WebGPU (wasm32) 消费端冒烟
+```
+
+脚本只归档 Git 的当前提交。工作区与暂存区改动不会进入包。默认输出到 target 下的全新目录，可通过 `-Destination` / `--destination` 指定新目录，若目录已存在则拒绝写入。每次输出包含以下文件。
 
 - nsh-bevy.zip 只含 Cargo.toml、Cargo.lock、nsh.json 和 src。项目的资产、构建缓存和独立接入工程不随包分发。
-- manifest.json 记录源码提交及压缩包的 SHA256，便于传输后用 Get-FileHash 复核。哈希用于校验文件一致性。
-- nsh-bevy 为已解压的组件根目录。指定 SmokeTest 后，旁边另建一个 consumer 测试目录。脚本在这里运行 nsh add、nsh check 和 Windows 无界面测试，覆盖历史记录、非法文档、三维渲染、标注和拾取。它不修改现有应用。
+- manifest.json 记录源码提交及压缩包的 SHA256，便于传输后用 `Get-FileHash` 或 `shasum -a 256` 复核。哈希用于校验文件一致性。
+- nsh-bevy 为已解压的组件根目录。指定 `-SmokeTest` / `--smoke-test` 后，旁边另建一个 consumer 测试目录。脚本在这里运行 `nsh add`、`nsh check` 和对应平台的无界面消费端测试（Windows / macOS / Web），覆盖历史记录、非法文档、三维渲染、标注和拾取。它不修改现有应用。
+
+### 可选 Cargo 特性
+
+`Cargo.toml` 默认开启 `physics`（`bevy_rapier3d`）、`particles`（`bevy_sprinkles`）与 `text3d`（`meshtext` + `bevy/bevy_text` + `bevy/default_font`）。在 Rust 宿主或自定义构建中可按需裁剪（例如 `default-features = false` 或只启用所需特性），减少编译耗时和二进制体积；未启用的组件在场景校验阶段会返回明确提示。
 
 本地接入时将解压目录保存在稳定路径，避免长期引用会被清理的 target 目录。进入使用方项目执行以下命令。
 
