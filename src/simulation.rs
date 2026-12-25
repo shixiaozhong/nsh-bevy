@@ -1,12 +1,46 @@
 //! NativeComponent adapters for Rapier and Sprinkles. NSH owns the outer frame loop.
-use crate::extensions::{Kind, define, register_component};
+#[cfg(feature = "physics")]
+use crate::extensions::register_component;
+#[cfg(any(feature = "physics", feature = "particles"))]
+use crate::extensions::{Kind, define};
 use bevy::prelude::*;
+#[cfg(feature = "physics")]
 use bevy_rapier3d::prelude::*;
+#[cfg(feature = "particles")]
 use bevy_sprinkles::prelude::*;
+#[cfg(any(feature = "physics", feature = "particles"))]
 use serde::Deserialize;
 
 #[derive(Default, Resource)]
 pub(crate) struct Active(pub bool);
+
+fn entity_kind(entity: EntityRef<'_>, graph: &crate::graph::Graph, id: u32) -> &'static str {
+    #[cfg(feature = "physics")]
+    if let Some(body) = entity.get::<RigidBody>() {
+        return if *body == RigidBody::Fixed {
+            "fixed"
+        } else {
+            "dynamic"
+        };
+    }
+    #[cfg(feature = "particles")]
+    if entity.contains::<Emitter>() {
+        return "particles";
+    }
+    #[cfg(feature = "physics")]
+    if entity.contains::<Physics>() {
+        return "physics";
+    }
+    if graph.groups.contains_key(&id) {
+        "group"
+    } else if graph.batches.contains_key(&id) {
+        "instances"
+    } else if entity.contains::<Mesh3d>() {
+        "mesh"
+    } else {
+        "model"
+    }
+}
 
 pub fn inspect(world: &mut World, graph: &crate::graph::Graph) -> serde_json::Value {
     use crate::picking::Target;
@@ -15,25 +49,7 @@ pub fn inspect(world: &mut World, graph: &crate::graph::Graph) -> serde_json::Va
     for (entity, target, transform) in query.iter(world) {
         let id = target.0;
         let entity = world.entity(entity);
-        let kind = if let Some(body) = entity.get::<RigidBody>() {
-            if *body == RigidBody::Fixed {
-                "fixed"
-            } else {
-                "dynamic"
-            }
-        } else if entity.contains::<Emitter>() {
-            "particles"
-        } else if entity.contains::<Physics>() {
-            "physics"
-        } else if graph.groups.contains_key(&id) {
-            "group"
-        } else if graph.batches.contains_key(&id) {
-            "instances"
-        } else if entity.contains::<Mesh3d>() {
-            "mesh"
-        } else {
-            "model"
-        };
+        let kind = entity_kind(entity, graph, id);
         let mut item = serde_json::json!({
             "id":id,"kind":kind,"position":transform.translation().to_array(),
             "visible":entity.get::<InheritedVisibility>().is_none_or(|v|v.get())
@@ -44,9 +60,11 @@ pub fn inspect(world: &mut World, graph: &crate::graph::Graph) -> serde_json::Va
         {
             item["parent"] = parent.0.into();
         }
+        #[cfg(feature = "physics")]
         if let Some(v) = entity.get::<Velocity>() {
             item["velocity"] = v.linear.to_array().into();
         }
+        #[cfg(feature = "physics")]
         if let Some(s) = entity.get::<Sleeping>() {
             item["sleeping"] = s.sleeping.into();
         }
@@ -56,6 +74,7 @@ pub fn inspect(world: &mut World, graph: &crate::graph::Graph) -> serde_json::Va
     objects.into()
 }
 
+#[cfg(feature = "physics")]
 #[derive(Component, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Physics {
@@ -63,6 +82,7 @@ struct Physics {
     paused: bool,
 }
 
+#[cfg(feature = "physics")]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Body {
@@ -77,10 +97,12 @@ struct Body {
     _reset: u32,
 }
 
+#[cfg(feature = "physics")]
 #[derive(Component)]
 struct Origin(Transform);
 
 // Scene updates replay every group. Only teleport when the declared pose changes.
+#[cfg(feature = "physics")]
 pub fn keep_pose(world: &mut World, entity: Entity, pose: Transform, parent: Entity) -> bool {
     let same_parent = world.get::<ChildOf>(entity).map(ChildOf::parent) == Some(parent);
     let Some(mut origin) = world.get_mut::<Origin>(entity) else {
@@ -96,10 +118,17 @@ pub fn keep_pose(world: &mut World, entity: Entity, pose: Transform, parent: Ent
     false
 }
 
+#[cfg(not(feature = "physics"))]
+pub fn keep_pose(_world: &mut World, _entity: Entity, _pose: Transform, _parent: Entity) -> bool {
+    false
+}
+
+#[cfg(any(feature = "physics", feature = "particles"))]
 fn bounded(v: [f32; 3]) -> bool {
     v.iter().all(|x| x.abs() <= 1000.)
 }
 
+#[cfg(feature = "physics")]
 fn configure(
     settings: Query<&Physics>,
     bodies: Query<(), With<Origin>>,
@@ -118,6 +147,7 @@ fn configure(
     }
 }
 
+#[cfg(feature = "particles")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Particles {
@@ -134,12 +164,14 @@ struct Particles {
     _restart: u32,
 }
 
+#[cfg(feature = "particles")]
 #[derive(Component)]
 struct Emitter {
     child: Entity,
     playing: bool,
 }
 
+#[cfg(feature = "particles")]
 impl Particles {
     fn validate(self) -> Result<(Self, Vec4), String> {
         if !(1..=8192).contains(&self.count)
@@ -191,135 +223,150 @@ impl Particles {
     }
 }
 
+#[cfg(any(feature = "physics", feature = "particles"))]
 fn activity(
-    settings: Query<&Physics>,
-    bodies: Query<(&RigidBody, &Sleeping), With<Origin>>,
-    emitters: Query<&Emitter>,
+    #[cfg(feature = "physics")] settings: Query<&Physics>,
+    #[cfg(feature = "physics")] bodies: Query<(&RigidBody, &Sleeping), With<Origin>>,
+    #[cfg(feature = "particles")] emitters: Query<&Emitter>,
     mut active: ResMut<Active>,
 ) {
-    let paused = settings.iter().any(|p| p.paused);
-    active.0 = emitters.iter().any(|effect| effect.playing)
-        || (!paused
+    let mut running = false;
+    #[cfg(feature = "particles")]
+    {
+        running |= emitters.iter().any(|effect| effect.playing);
+    }
+    #[cfg(feature = "physics")]
+    {
+        let paused = settings.iter().any(|p| p.paused);
+        running |= !paused
             && bodies
                 .iter()
-                .any(|(body, sleep)| *body == RigidBody::Dynamic && !sleep.sleeping));
+                .any(|(body, sleep)| *body == RigidBody::Dynamic && !sleep.sleeping);
+    }
+    active.0 = running;
 }
 
 pub struct Simulation;
 impl Plugin for Simulation {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Active>()
-            .add_plugins((
-                RapierPhysicsPlugin::<NoUserData>::default(),
-                SprinklesPlugin,
-            ))
-            .insert_resource(TimestepMode::Variable {
-                max_dt: 1. / 30.,
-                time_scale: 1.,
-                substeps: 2,
-            })
-            .add_systems(Update, configure)
-            .add_systems(Last, activity);
-        register_component(app, "physics", |s: Physics| {
-            if !bounded(s.gravity) {
-                return Err("无效的重力向量".into());
-            }
-            Ok(s)
-        });
-        define(
-            app,
-            Kind::Component,
-            "rigidBody",
-            |p: Body| {
-                if !p.size.iter().all(|v| (0.001..=1000.).contains(v))
-                    || p.radius.is_some_and(|v| !(0.001..=1000.).contains(&v))
-                    || !bounded(p.velocity)
-                    || !bounded(p.angular)
-                    || !(0.0..=1.).contains(&p.restitution)
-                    || !(0.0..=10.).contains(&p.friction)
-                {
-                    return Err("刚体形状或运动参数无效".into());
-                }
-                Ok(p)
-            },
-            |world, e, p| {
-                let pose = world
-                    .get::<Origin>(e)
-                    .map_or_else(|| *world.get::<Transform>(e).unwrap(), |origin| origin.0);
-                let collider = match p.radius {
-                    Some(r) => Collider::ball(r),
-                    None => Collider::cuboid(p.size[0] * 0.5, p.size[1] * 0.5, p.size[2] * 0.5),
-                };
-                world.entity_mut(e).insert((
-                    Origin(pose),
-                    pose,
-                    if p.fixed {
-                        RigidBody::Fixed
-                    } else {
-                        RigidBody::Dynamic
-                    },
-                    collider,
-                    Restitution::coefficient(p.restitution),
-                    Friction::coefficient(p.friction),
-                    Sleeping::default(),
-                    Velocity {
-                        linear: p.velocity.into(),
-                        angular: p.angular.into(),
-                    },
-                ));
-                Box::new(|world, e| {
-                    if let Ok(mut entity) = world.get_entity_mut(e) {
-                        entity.remove::<(
-                            Origin,
-                            RigidBody,
-                            Collider,
-                            Restitution,
-                            Friction,
-                            Sleeping,
-                            Velocity,
-                        )>();
-                    }
+        app.init_resource::<Active>();
+        #[cfg(any(feature = "physics", feature = "particles"))]
+        app.add_systems(Last, activity);
+        #[cfg(feature = "physics")]
+        {
+            app.add_plugins(RapierPhysicsPlugin::<NoUserData>::default())
+                .insert_resource(TimestepMode::Variable {
+                    max_dt: 1. / 30.,
+                    time_scale: 1.,
+                    substeps: 2,
                 })
-            },
-        );
-        define(
-            app,
-            Kind::Component,
-            "particles",
-            Particles::validate,
-            |world, e, (p, color)| {
-                if let Some(old) = world.get::<Emitter>(e) {
-                    world.despawn(old.child);
+                .add_systems(Update, configure);
+            register_component(app, "physics", |s: Physics| {
+                if !bounded(s.gravity) {
+                    return Err("无效的重力向量".into());
                 }
-                let handle = world
-                    .resource_mut::<Assets<ParticlesAsset>>()
-                    .add(p.asset(color));
-                let child = world
-                    .spawn((Particles3d(handle), ChildOf(e)))
-                    .observe(move |_: On<Finished>, mut effects: Query<&mut Emitter>| {
-                        if let Ok(mut effect) = effects.get_mut(e) {
-                            effect.playing = false;
+                Ok(s)
+            });
+            define(
+                app,
+                Kind::Component,
+                "rigidBody",
+                |p: Body| {
+                    if !p.size.iter().all(|v| (0.001..=1000.).contains(v))
+                        || p.radius.is_some_and(|v| !(0.001..=1000.).contains(&v))
+                        || !bounded(p.velocity)
+                        || !bounded(p.angular)
+                        || !(0.0..=1.).contains(&p.restitution)
+                        || !(0.0..=10.).contains(&p.friction)
+                    {
+                        return Err("刚体形状或运动参数无效".into());
+                    }
+                    Ok(p)
+                },
+                |world, e, p| {
+                    let pose = world
+                        .get::<Origin>(e)
+                        .map_or_else(|| *world.get::<Transform>(e).unwrap(), |origin| origin.0);
+                    let collider = match p.radius {
+                        Some(r) => Collider::ball(r),
+                        None => Collider::cuboid(p.size[0] * 0.5, p.size[1] * 0.5, p.size[2] * 0.5),
+                    };
+                    world.entity_mut(e).insert((
+                        Origin(pose),
+                        pose,
+                        if p.fixed {
+                            RigidBody::Fixed
+                        } else {
+                            RigidBody::Dynamic
+                        },
+                        collider,
+                        Restitution::coefficient(p.restitution),
+                        Friction::coefficient(p.friction),
+                        Sleeping::default(),
+                        Velocity {
+                            linear: p.velocity.into(),
+                            angular: p.angular.into(),
+                        },
+                    ));
+                    Box::new(|world, e| {
+                        if let Ok(mut entity) = world.get_entity_mut(e) {
+                            entity.remove::<(
+                                Origin,
+                                RigidBody,
+                                Collider,
+                                Restitution,
+                                Friction,
+                                Sleeping,
+                                Velocity,
+                            )>();
                         }
                     })
-                    .id();
-                world.entity_mut(e).insert(Emitter {
-                    child,
-                    playing: true,
-                });
-                Box::new(move |world, e| {
-                    if let Ok(mut entity) = world.get_entity_mut(e) {
-                        entity.remove::<Emitter>();
-                        world.despawn(child);
+                },
+            );
+        }
+        #[cfg(feature = "particles")]
+        {
+            app.add_plugins(SprinklesPlugin);
+            define(
+                app,
+                Kind::Component,
+                "particles",
+                Particles::validate,
+                |world, e, (p, color)| {
+                    if let Some(old) = world.get::<Emitter>(e) {
+                        world.despawn(old.child);
                     }
-                })
-            },
-        );
+                    let handle = world
+                        .resource_mut::<Assets<ParticlesAsset>>()
+                        .add(p.asset(color));
+                    let child = world
+                        .spawn((Particles3d(handle), ChildOf(e)))
+                        .observe(move |_: On<Finished>, mut effects: Query<&mut Emitter>| {
+                            if let Ok(mut effect) = effects.get_mut(e) {
+                                effect.playing = false;
+                            }
+                        })
+                        .id();
+                    world.entity_mut(e).insert(Emitter {
+                        child,
+                        playing: true,
+                    });
+                    Box::new(move |world, e| {
+                        if let Ok(mut entity) = world.get_entity_mut(e) {
+                            entity.remove::<Emitter>();
+                            world.despawn(child);
+                        }
+                    })
+                },
+            );
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "physics")]
     #[test]
     fn unrelated_updates_preserve_dynamic_transforms_and_sleep() {
         let mut world = World::new();
@@ -344,6 +391,16 @@ mod tests {
         assert!(!world.get::<Sleeping>(entity).unwrap().sleeping);
     }
 
+    #[cfg(not(feature = "physics"))]
+    #[test]
+    fn keep_pose_is_noop_without_physics_feature() {
+        let mut world = World::new();
+        let parent = world.spawn_empty().id();
+        let entity = world.spawn(Transform::IDENTITY).id();
+        assert!(!keep_pose(&mut world, entity, Transform::IDENTITY, parent));
+    }
+
+    #[cfg(feature = "particles")]
     #[test]
     fn single_bursts_and_looping_emitters_use_distinct_spawning_modes() {
         for looping in [false, true] {

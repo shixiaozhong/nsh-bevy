@@ -184,21 +184,38 @@ impl Requests {
     pub fn needs_simulation(&self) -> bool {
         self.calls.iter().any(|(slot, call)| {
             matches!(slot, Slot::Group(_))
-                && matches!(call.name.as_str(), "physics" | "rigidBody" | "particles")
+                && ((cfg!(feature = "physics")
+                    && matches!(call.name.as_str(), "physics" | "rigidBody"))
+                    || (cfg!(feature = "particles") && call.name == "particles"))
         })
     }
 
     pub fn add(&mut self, slot: Slot, call: Call) -> Result<(), String> {
-        if slot.kind() == Kind::Component && matches!(call.name.as_str(), "physics" | "particles") {
-            let limit = if call.name == "physics" { 1 } else { 16 };
-            if self
-                .calls
-                .iter()
-                .filter(|(key, v)| key.kind() == Kind::Component && v.name == call.name)
-                .count()
-                >= limit
-            {
-                return Err(format!("每个画布最多允许 {limit} 个 {}", call.name));
+        if slot.kind() == Kind::Component {
+            #[cfg(not(feature = "physics"))]
+            if matches!(call.name.as_str(), "physics" | "rigidBody") {
+                return Err(
+                    "未启用 physics 特性，请在 Cargo.toml 中开启 nsh-bevy 的 physics 特性".into(),
+                );
+            }
+            #[cfg(not(feature = "particles"))]
+            if call.name == "particles" {
+                return Err(
+                    "未启用 particles 特性，请在 Cargo.toml 中开启 nsh-bevy 的 particles 特性"
+                        .into(),
+                );
+            }
+            if matches!(call.name.as_str(), "physics" | "particles") {
+                let limit = if call.name == "physics" { 1 } else { 16 };
+                if self
+                    .calls
+                    .iter()
+                    .filter(|(key, v)| key.kind() == Kind::Component && v.name == call.name)
+                    .count()
+                    >= limit
+                {
+                    return Err(format!("每个画布最多允许 {limit} 个 {}", call.name));
+                }
             }
         }
         if self.calls.insert(slot, call).is_some() {

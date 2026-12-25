@@ -934,24 +934,46 @@ mod tests {
     #[test]
     fn simulation_is_opt_in_and_has_one_gravity_source_per_canvas() {
         let group = |id, name: &str| json!({"type":"group","local":{},"id":id,"native":{"name":name,"params":{}}});
-        let physics = group(1, "physics");
         assert!(
             !SceneData::parse(&json!([solid(1), group(2, "turntable")]))
                 .unwrap()
                 .extensions
                 .needs_simulation()
         );
-        assert!(SceneData::parse(&json!([physics, group(2, "physics")])).is_err());
-        for name in ["physics", "rigidBody", "particles"] {
+        #[cfg(feature = "physics")]
+        {
+            let physics = group(1, "physics");
+            assert!(SceneData::parse(&json!([physics, group(2, "physics")])).is_err());
+            for name in ["physics", "rigidBody"] {
+                assert!(
+                    SceneData::parse(&json!([group(1, name)]))
+                        .unwrap()
+                        .extensions
+                        .needs_simulation()
+                );
+            }
+        }
+        #[cfg(not(feature = "physics"))]
+        for name in ["physics", "rigidBody"] {
+            let err = SceneData::parse(&json!([group(1, name)])).unwrap_err();
+            assert!(err.contains("physics"));
+        }
+        #[cfg(feature = "particles")]
+        {
             assert!(
-                SceneData::parse(&json!([group(1, name)]))
+                SceneData::parse(&json!([group(1, "particles")]))
                     .unwrap()
                     .extensions
                     .needs_simulation()
             );
+            let emitters: Vec<_> = (1..=17).map(|id| group(id, "particles")).collect();
+            assert!(SceneData::parse(&json!(emitters)).is_err());
         }
-        let emitters: Vec<_> = (1..=17).map(|id| group(id, "particles")).collect();
-        assert!(SceneData::parse(&json!(emitters)).is_err());
+        #[cfg(not(feature = "particles"))]
+        {
+            let err = SceneData::parse(&json!([group(1, "particles")])).unwrap_err();
+            assert!(err.contains("particles"));
+        }
     }
 
     #[test]

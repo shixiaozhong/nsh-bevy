@@ -4,6 +4,12 @@ version = "0.3.0"
 edition = "2024"
 publish = false
 
+[features]
+default = ["physics", "particles", "text3d"]
+physics = ["dep:bevy_rapier3d"]
+particles = ["dep:bevy_sprinkles"]
+text3d = ["dep:meshtext", "bevy/bevy_text", "bevy/default_font"]
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 half = "2"
@@ -12,16 +18,15 @@ serde_json = '1'
 nsh-core = "=0.11.0"
 nsh-gpu = "=0.11.0"
 bevy = { version = "=0.20.1", default-features = false, features = [
-    "std", "async_executor", "bevy_asset", "bevy_window", "bevy_render",
+    "std", "async_executor", "bevy_asset", "bevy_log", "bevy_window", "bevy_render",
     "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_mesh",
     "bevy_camera", "bevy_color", "bevy_image", "bevy_shader", "bevy_material",
     "bevy_post_process", "bevy_anti_alias",
     "bevy_gltf", "gltf_animation", "bevy_curve", "reflect_auto_register", "png", "jpeg",
-    "bevy_text", "default_font",
 ] }
-bevy_rapier3d = { version = "=0.37.0", default-features = false, features = ["dim3"] }
-bevy_sprinkles = { version = "=0.4.0", default-features = false }
-meshtext = "=0.3.2"
+bevy_rapier3d = { version = "=0.37.0", default-features = false, features = ["dim3"], optional = true }
+bevy_sprinkles = { version = "=0.4.0", default-features = false, optional = true }
+meshtext = { version = "=0.3.2", optional = true }
 # Use mesh queries without installing Bevy's window-driven pointer plugins.
 bevy_picking = { version = "=0.20.1", default-features = false, features = ["mesh_picking"] }
 # Background work only. NSH must finish rendering before presenting the frame.

@@ -131,6 +131,7 @@ NSH 0.11.0 管理设备和窗口呈现。wgpu 的回调设置会覆盖原处理�
 ## 第十五阶段 · 组件生态
 
 - [simulation.rs](../src/simulation.rs) 将物理和粒子声明注册到原生组件表。首次渲染前从场景决定是否启用模拟。Bevy 在 App::finish 后关闭插件注册，因此首次向已运行的普通画布加入模拟组件时通过现有恢复流程重建，后续移除或添加组件无需再次重建。
+- `physics`（`bevy_rapier3d`）、`particles`（`bevy_sprinkles`）与 `text3d`（`meshtext` + `bevy/bevy_text` + `bevy/default_font`）作为可选 Cargo features 暴露，默认全部开启以保持完整能力。不需要对应能力的宿主或构建可关闭默认特性按需启用，未启用的组件会在场景校验阶段返回明确错误提示，不影响 `onInspect` 调试或其他渲染功能。
 - Bevy 0.20.1 的核心模块不含完整刚体求解器或粒子发射器。Rapier 0.37 在 PostUpdate 同步刚体、碰撞体和速度，模拟步长最多 1/30 秒，每步两个子步。写回的姿态与最近一次声明分开保存。Sprinkles 0.4 使用 Bevy 的粒子资源、计算管线和实例绘制，单次发射结束由 Finished 通知。首次发射会把默认的颜色渐变烘焙为一张图像，GradientTextureCache 在同一画布中复用该图像，移除发射器后保留缓存。Hanabi 0.20 在本机 DX12 的 zero_buffer 管线上触发 DXC 编译错误，未纳入依赖。
 - [animation.rs](../src/animation.rs) 为每个模型实例建立包含全部片段的 AnimationGraph，用 AnimationTransitions 管理混合权重，用 ActiveAnimation 定位。保持原有节点覆盖与设备重播流程。
 - [geometry.rs](../src/geometry.rs) 使用 Bevy 内置字体数据。Text2d 不提供字形挤出的实体几何，因此由 meshtext 生成三角形，再复用 Bevy Mesh 的法线、包围盒以及现有材质、拾取和顶点预算。
