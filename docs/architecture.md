@@ -80,7 +80,7 @@ Public raycasts and pointer gestures share a sequenced request queue that surviv
 
 1. TSX components register lazy readers in NSH Context with stable numeric IDs per mount and per-node dependency caching. The first frame sends a full snapshot; subsequent commits send delta patches against the last acknowledged revision.
 2. Rust merges patches and validates the entire candidate scene before mutating ECS. `Graph` diffs by ID, reusing entities, meshes, and material handles while despawning removed nodes. Unit cube and sphere meshes are shared per canvas.
-3. `GpuRenderer::prepare` uses NSH 0.11.0's `Device`, `Queue`, `Adapter`, and `Instance` directly, caching them per device for rebuilds and falling back to adapter enumeration only when unavailable (e.g., offline DX12 recovery tests).
+3. `GpuRenderer::prepare` uses NSH's `Device`, `Queue`, `Adapter`, and `Instance` directly, caching them per device for rebuilds and falling back to adapter enumeration only when unavailable (e.g., offline DX12 recovery tests).
 4. Bevy initializes without windows or pipelined rendering, retaining SubApps driven by NSH's render thread. Frame compute threads are capped at 1 worker to minimize scheduling overhead while NSH waits for frame submission; I/O and async compute pools keep defaults. Every frame rebinds NSH's live `TextureView` and format before calling `update`.
 5. Scene rotation uses NSH frame delta clamped to 100 ms. Static canvases draw up to 4 initial warmup frames for camera/PBR pipeline preparation, 1 frame per subsequent scene/resize change, and at least 5 frames after object counts drop to flush asset reclamation. On-demand rendering stops requesting frames once idle.
 
@@ -92,9 +92,9 @@ Public raycasts and pointer gestures share a sequenced request queue that surviv
 
 ## Compatibility
 
-Pinned to NSH `0.11.0`, Bevy `0.20.1`, and shared `wgpu 30`. Do not upgrade independently to a Bevy branch requiring `wgpu 31`.
+Pinned to NSH `0.11.1`, Bevy `0.20.1`, and shared `wgpu 30`. Do not upgrade independently to a Bevy branch requiring `wgpu 31`.
 
-NSH `0.11.0` exposes raw `GpuContext::adapter()` and `GpuContext::instance()` (see [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)), which `renderer.rs` uses directly with enumeration fallback only when absent.
+NSH exposes raw `GpuContext::adapter()` and `GpuContext::instance()` (see [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)), which `renderer.rs` uses directly with enumeration fallback only when absent.
 
 ## Stage 8 · Delta Updates, BVH Picking, and Reclamation
 

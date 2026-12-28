@@ -4,10 +4,10 @@ Hybrid 3D scene components for [Native Shell (NSH)](https://github.com/longbridg
 
 ## Quick Start
 
-Requires NSH CLI `0.11.0`, Rust toolchain, and Bevy `0.20.1` (locked in `Cargo.lock`).
+Requires NSH CLI `0.11.1`, Rust toolchain, and Bevy `0.20.1` (locked in `Cargo.lock`).
 - **Windows (DX12)**: MSVC + Visual Studio C++ Build Tools (with Windows SDK)
 - **macOS (Metal)**: Xcode Command Line Tools
-- **Web (WebGPU / `wasm32`)**: `rustup target add wasm32-unknown-unknown`, `clang`, `llvm-ar`, and `wasm-bindgen-cli` matching the resolved `wasm-bindgen` crate version
+- **Web (WebGPU / `wasm32`)**: `rustup target add wasm32-unknown-unknown`, `clang`, `llvm-ar`, and `wasm-bindgen-cli` matching the `wasm-bindgen` version in the application's generated `.nsh/rust/Cargo.lock`. Set `NSH_WASM_BINDGEN` to the matching executable if your global CLI differs.
 
 Install from your **application directory** using GitHub (resolves the latest release tag automatically), or link a local checkout during development:
 
