@@ -12,7 +12,7 @@ const seed: SceneDocument = {
 
 export function Archive() {
   const history=createSceneHistory(seed), selected=signal("A"), text=signal("");
-  const message=signal("Click an object to select"), key="nsh-bevy.studio.scene";
+  const message=signal("Loading"), key="nsh-bevy.studio.scene";
   const current=history.current;
   function move() {
     const doc=current();
@@ -33,7 +33,7 @@ export function Archive() {
     } catch(e) {message.set("Operation failed "+String(e));}
   }
   return <View class="flex-1 flex-row">
-    <Canvas3D testID="archive" onFault={e=>message.set(e)}>
+    <Canvas3D testID="archive" onFault={e=>message.set(e)} onRendered={()=>{if(message()==="Loading")message.set("Click an object to select");}}>
       <OrbitControls />
       <SceneObjects document={current()} select={id=>selected.set(id)} />
     </Canvas3D>

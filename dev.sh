@@ -114,8 +114,7 @@ find_tsc() {
 }
 
 run_nsh_test() {
-  local suite="$1"
-  local args=(test "$suite" --target "$TARGET" --headless)
+  local args=(test "$@" --target "$TARGET" --headless)
   if [[ -n "$BROWSER" ]]; then
     args+=(--browser "$BROWSER")
   fi
@@ -166,13 +165,11 @@ case "$ACTION" in
       cargo test --locked --manifest-path "$SCRIPT_DIR/Cargo.toml" dx12_recovery -- --ignored
     fi
     SUITES=(
-      App Lighting Field Performance Compare Workshop
-      Twin Editor Inspect Quality Detail Archive
-      Runtime Navigation Resources Extensions Simulation Render
+      App.test.tsx Lighting.test.tsx Field.test.tsx Performance.test.tsx Compare.test.tsx Workshop.test.tsx
+      Twin.test.tsx Editor.test.tsx Inspect.test.tsx Quality.test.tsx Detail.test.tsx Archive.test.tsx
+      Runtime.test.tsx Navigation.test.tsx Resources.test.tsx Extensions.test.tsx Simulation.test.tsx Render.test.tsx
     )
-    for suite in "${SUITES[@]}"; do
-      run_nsh_test "${suite}.test.tsx"
-    done
+    run_nsh_test "${SUITES[@]}"
     if [[ "$SKIP_SCREENSHOTS" -eq 0 ]]; then
       python3 -B "$SCRIPT_DIR/examples/playground/scripts/verify-screenshots.py"
     fi

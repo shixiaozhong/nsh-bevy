@@ -2,12 +2,12 @@
 
 ## Verified Matrix
 
-The project pins NSH `0.11.1`. Bevy and NSH share `wgpu 30.0.2` on Windows and Web. Both platforms passed the Playground regression suite on `0.11.1`. The macOS and consumer smoke test results below are from `0.11.0`.
+The project pins NSH `0.12.0`. Bevy and NSH share `wgpu 30.0.2` on Windows and Web. Both platforms passed the Playground regression suite on `0.12.0`. The macOS and consumer smoke test results below are from `0.11.0`.
 
 | Environment | Local Coverage |
 | --- | --- |
-| Windows 11 x64 (Build 26300, AMD Radeon Graphics, DX12), NSH 0.11.1 | `dev.ps1 verify` passed with 45 Rust tests, a separate DX12 device recovery test, 21 headless Playground tests across 18 suites, and screenshot pixel sampling |
-| Chrome 158 WebGPU on Windows 11 (`wasm32`), NSH 0.11.1 | Locked Cargo checks with and without default features, a Web development build, 21 headless Playground tests across 18 suites, and all four screenshot checks |
+| Windows 11 x64 (Build 26300, AMD Radeon Graphics, DX12), NSH 0.12.0 | `nsh check`, public TypeScript API checks, `cargo fmt`, Clippy (default and `--no-default-features`), Rust feature-matrix unit tests (45 default tests), separate DX12 device recovery test, 21 headless Playground tests across 18 suites, and all four screenshot pixel-sampling checks |
+| Chrome 158 WebGPU on Windows 11 (`wasm32`), NSH 0.12.0 | Locked `wasm32` Cargo checks with and without default features, Web runtime build (`wasm-bindgen 0.2.131`), 21 headless Playground tests across 18 suites, and all four screenshot pixel-sampling checks |
 | macOS (Apple Silicon / Metal), NSH 0.11.0 | NSH headless macOS host covering all 18 Playground suites, consumer smoke tests, and screenshot sampling |
 | NSH CLI 0.11.0, `nsh-core` / `nsh-gpu` 0.11.0 | Local repo path and extracted local archive; single canvas, dual canvas in one window, explicit rebuild |
 | Rust 1.100.x, Bevy 0.20.1 | Locked dependencies, native and `wasm32` builds, Clippy, device-swap recovery tests, optional Cargo features |

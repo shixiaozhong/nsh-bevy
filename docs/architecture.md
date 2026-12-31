@@ -92,7 +92,7 @@ Public raycasts and pointer gestures share a sequenced request queue that surviv
 
 ## Compatibility
 
-Pinned to NSH `0.11.1`, Bevy `0.20.1`, and shared `wgpu 30`. Do not upgrade independently to a Bevy branch requiring `wgpu 31`.
+Pinned to NSH `0.12.0`, Bevy `0.20.1`, and shared `wgpu 30`. Do not upgrade independently to a Bevy branch requiring `wgpu 31`.
 
 NSH exposes raw `GpuContext::adapter()` and `GpuContext::instance()` (see [longbridge/nsh#7162](https://github.com/longbridge/nsh/issues/7162)), which `renderer.rs` uses directly with enumeration fallback only when absent.
 

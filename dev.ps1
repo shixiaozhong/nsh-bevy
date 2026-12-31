@@ -51,12 +51,13 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed." }
             cargo test --locked --manifest-path (Join-Path $PSScriptRoot "Cargo.toml") dx12_recovery -- --ignored
             if ($LASTEXITCODE -ne 0) { throw "DX12 recovery test failed." }
-            $suites = "App", "Lighting", "Field", "Performance", "Compare", "Workshop",
-                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive", "Runtime", "Navigation", "Resources", "Extensions", "Simulation", "Render"
-            foreach ($suite in $suites) {
-                nsh test "$suite.test.tsx" --target windows --headless
-                if ($LASTEXITCODE) { throw "$suite tests failed." }
-            }
+            $suites = @(
+                "App", "Lighting", "Field", "Performance", "Compare", "Workshop",
+                "Twin", "Editor", "Inspect", "Quality", "Detail", "Archive",
+                "Runtime", "Navigation", "Resources", "Extensions", "Simulation", "Render"
+            ) | ForEach-Object { "$_.test.tsx" }
+            nsh test @suites --target windows --headless
+            if ($LASTEXITCODE) { throw "Playground tests failed." }
             foreach ($script in "verify-compare", "verify-workshop", "verify-studio", "verify-frames") {
                 & (Join-Path $PSScriptRoot "examples/playground/scripts/$script.ps1")
             }

@@ -8,6 +8,7 @@ test("scene archive", async () => {
   };
   await app.press("App Studio");
   await app.press("Archive");
+  await app.waitFor("Click an object to select");
   await shot("start");
   await app.press("Import JSON"); await app.waitUntil(()=>app.texts().some(t=>t.includes("Operation failed")));
   await app.press("Export JSON"); await app.waitFor("Exported JSON");
